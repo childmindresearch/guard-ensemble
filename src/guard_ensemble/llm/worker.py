@@ -30,13 +30,9 @@ import math
 import os
 import sys
 import traceback
+from pathlib import Path
 
-from guard_ensemble.llm.catalog import (
-    DEFAULT_ALLOW_PATTERNS,
-    MODEL_KEYS,
-    Model,
-    model_config,
-)
+from guard_ensemble.llm.catalog import MODEL_KEYS, Model, model_config
 
 os.environ["VLLM_USE_FASTOKENS"] = "1"
 
@@ -61,17 +57,13 @@ def serve(model: Model) -> None:
         proto.flush()
 
     try:
-        from huggingface_hub import snapshot_download
         from vllm import LLM, SamplingParams
 
         if model not in MODEL_KEYS:
             raise ValueError(f"Unsupported model: {model}")
 
         spec = model_config(model)
-        path = snapshot_download(
-            spec["repo"],
-            allow_patterns=spec.get("allow_patterns", DEFAULT_ALLOW_PATTERNS),
-        )
+        path = str(Path("/models") / model)
         llm = LLM(model=path, **spec.get("llm_kwargs", {}))
     except Exception:  # noqa: BLE001 -- any load failure is reported to the parent
         send({"ok": False, "error": traceback.format_exc()})

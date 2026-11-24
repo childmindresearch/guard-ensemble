@@ -85,10 +85,12 @@ def run_all(df: pl.DataFrame, out_dir: Path | None = None) -> ModelResult:
 
     id = uuid4()
     ts = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
-    invalid_stem = f"{ts}_ensemble-{id}_pipeline_invalid.json"
+    invalid_stem = f"{ts}_ensemble-{id}_pipeline_invalid"
 
     if not invalid_df.is_empty():
-        save_out_jsonl(invalid_df.with_columns(data_valid=pl.lit(False)), invalid_stem, out_dir)
+        save_out_jsonl(
+            invalid_df.with_columns(data_valid=pl.lit(False)), invalid_stem, out_dir
+        )
     if valid_df.is_empty():
         return ModelFailure(invalid_df)
 
@@ -113,7 +115,7 @@ def run_all(df: pl.DataFrame, out_dir: Path | None = None) -> ModelResult:
         .hstack(drop_cols(domain_result))
     )
 
-    combined_stem = f"{ts}_ensemble-{id}_pipeline_success.json"
+    combined_stem = f"{ts}_ensemble-{id}_pipeline_success"
     save_out_jsonl(combined_df, combined_stem, out_dir)
 
     return ModelSuccess(combined_df, invalid_df)

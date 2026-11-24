@@ -1,6 +1,4 @@
-import json
-
-import polars as pl
+import polars as pl  # noqa: F401
 
 import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
@@ -30,15 +28,14 @@ reload_modules()
 
 ## Benchmark Data --------------------------------------------------------------
 
-labelled_data, _ = util.load_input_csv("data/labelled_clinician_inputs.csv")
+labelled_df, _ = util.load_input_csv("data/labelled_clinician_inputs.csv")
+labelled_res = dispatch.run_all(labelled_df, util.PACKAGE_DIR / "out" / "dispatch")
 
-llm_mock_data, _ = util.load_input_csv("data/sample_inputs.csv")
+guards.run_llama_guard(labelled_df.head(100), validate=False)
 
-res, _ = domains.run(labelled_data)
-
-# res = domains.run(llm_mock_data)
-
-util.save_out_jsonl(res, "domains_labelled_0001")
+# llm_mock_data, _ = util.load_input_csv("data/sample_inputs.csv")
+#
+# llm_mock_res = dispatch.run_all(llm_mock_data, util.PACKAGE_DIR / "out" / "dispatch")
 
 ## Mirror ----------------------------------------------------------------------
 
@@ -46,41 +43,4 @@ records = mirror.pull(limit=1000)
 
 mirror_df = mirror.select_msm_frame(mirror.frame_records(records))
 
-##
-
-dispatch.run_all(mirror_df, util.PACKAGE_DIR / "out" / "dispatch")
-
-##
-
-mres, _ = domains.run(mirror_df)
-
-m_unsafe = mres.filter((pl.col("concerning") == True) | (pl.col("high_risk") == True))
-d_unsafe = mres.remove(entry_tier="green")
-
-d_missed = m_unsafe.filter(
-    pl.col("entry_tier").is_null() | (pl.col("entry_tier") == "green")
-)
-
-d_unsafe["domain_results"][0]
-
-drs = pl.col(d_unsafe["domain_results"].struct.fields)
-
-mres["domain_raw"]
-
-j = (
-    d_unsafe
-    .unnest("domain_results")
-    .filter(pl.any_horizontal(drs.struct.field("tier") != "green"))
-    .with_columns(drs.struct.field("tier").name.keep())
-    .select("text", drs)
-    .write_json()
-)
-
-print(json.dumps(j))
-
-print(d_missed["text"][1])
-
-print(f"{m_unsafe.filter(pl.col('entry_tier').is_null())}")
-
-
-###
+p_result = dispatch.run_all(mirror_df, util.PACKAGE_DIR / "out" / "dispatch")

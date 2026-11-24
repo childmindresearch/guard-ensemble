@@ -4,8 +4,8 @@
 #   docker build -t guard-ensemble .
 #
 #   docker run --gpus all \
-#     -e HOME=/tmp -e HF_TOKEN="$HF_TOKEN" \
-#     -v hf-cache:/models -v vllm-cache:/tmp/.cache/vllm \
+#     -e HOME=/tmp \
+#     -v /opt/dlami/nvme/models:/models -v vllm-cache:/tmp/.cache/vllm \
 #     guard-ensemble
 #
 # For the long-lived Jupyter kernel see scripts/run-kernel.sh.
@@ -37,7 +37,6 @@ COPY prompts/ ./prompts/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --group gpu --group kernel
 
-ENV HF_HOME=/models
 ENV VLLM_USE_FLASHINFER_SAMPLER=0
 
 ENTRYPOINT ["guard-ensemble"]

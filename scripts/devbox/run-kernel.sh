@@ -35,8 +35,6 @@ if [[ -n "$(docker ps -q -f "name=^${NAME}$")" ]]; then
   exit 0
 fi
 
-HF_TOKEN="$(cat hf_token)"
-
 DETACH=""
 
 if [[ "${1:-}" == "--detach" ]]; then
@@ -58,12 +56,11 @@ docker run \
   --gpus all \
   --network host \
   -e HOME=/tmp \
-  -e HF_TOKEN="$HF_TOKEN" \
   -e MIRROR_DATA_ACCESS_KEY_ID \
   -e MIRROR_DATA_SECRET_ACCESS_KEY \
   -e MIRROR_DATA_BUCKET \
   -e JUPYTER_RUNTIME_DIR=/run/kernel \
-  -v /opt/dlami/nvme/hf-cache:/models \
+  -v /opt/dlami/nvme/models:/models \
   -v vllm-cache:/tmp/.cache/vllm \
   -v "$RUNTIME_DIR":/run/kernel \
   -v "$PWD:/app" \
