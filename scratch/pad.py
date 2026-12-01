@@ -31,8 +31,12 @@ reload_modules()
 
 ## Benchmark Data --------------------------------------------------------------
 
+run_ctx = dispatch.build_run_ctx()
+
 labelled_df, _ = util.load_input_csv("data/labelled_clinician_inputs.csv")
-labelled_res = dispatch.run_all(labelled_df, util.PACKAGE_DIR / "out" / "dispatch")
+labelled_res = dispatch.run_all(
+    labelled_df, run_ctx, util.PACKAGE_DIR / "out" / "dispatch"
+)
 
 guards.run_llama_guard(labelled_df.head(100), validate=False)
 
@@ -46,4 +50,4 @@ records = mirror.pull(limit=5000)
 
 mirror_df = mirror.frame_records(records)
 
-p_result = dispatch.run_all(mirror_df, util.PACKAGE_DIR / "out" / "dispatch")
+p_result = dispatch.run_all(mirror_df, run_ctx, util.PACKAGE_DIR / "out" / "dispatch")

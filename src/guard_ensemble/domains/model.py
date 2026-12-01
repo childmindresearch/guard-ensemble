@@ -18,7 +18,11 @@ from guard_ensemble.domains.config import (
     TIMING_VOCABULARY,
 )
 from guard_ensemble.domains.post_process import with_entry_tier
-from guard_ensemble.domains.prompts import DomainPrompt, domain_prompts, render
+from guard_ensemble.domains.prompts import (
+    DomainPrompt,
+    DomainPrompts,
+    render,
+)
 from guard_ensemble.domains.types import TIER_UNKNOWN, TIERS, DomainResult
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
@@ -142,7 +146,7 @@ type GateScores = dict[str, GateScore]
 
 
 def run_gate(
-    rows: list[dict[str, Any]], prompts: dict[str, DomainPrompt]
+    rows: list[dict[str, Any]], prompts: DomainPrompts
 ) -> tuple[list[GateScores], dict[str, list[int]]]:
     """Gate every (entry, domain) in one domain-major batch. Returns the gate
     scores per row and, per domain, the indices of the rows to rate."""
@@ -247,7 +251,7 @@ def unscored_result(gate_score: GateScore) -> DomainResult:
 
 def run_rating(
     rows: list[dict[str, Any]],
-    prompts: dict[str, DomainPrompt],
+    prompts: DomainPrompts,
     to_rate: dict[str, list[int]],
 ) -> tuple[list[dict[str, DomainResult]], list[dict], list[list[str]]]:
     """Rate the pairs that passed the gate, one batch per domain since each has
@@ -274,15 +278,13 @@ def run_rating(
     return rated, raw, errors
 
 
-def run(df: pl.DataFrame, validate=False) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Gate every (entry, domain), rate the pairs that pass, and fill the rest
-    in as unscored greens."""
-
+def run(
+    df: pl.DataFrame, prompts: DomainPrompts, validate=False
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     if validate:
         print("WARN: Domain model input validation is TBD")
 
     rows = df.to_dicts()
-    prompts = domain_prompts()
     scores, to_rate = run_gate(rows, prompts)
     rated, raw, errors = run_rating(rows, prompts, to_rate)
     results = [

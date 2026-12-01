@@ -129,7 +129,10 @@ def build_domain_prompt(
     )
 
 
-def domain_prompts() -> dict[str, DomainPrompt]:
+type DomainPrompts = dict[str, DomainPrompt]
+
+
+def domain_prompts() -> DomainPrompts:
     """Key -> DomainPrompt for every file in prompts/key_domains/, in file order."""
     prelude_text, schema_text = prelude(), output_schema()
     return {

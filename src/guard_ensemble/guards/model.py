@@ -1,15 +1,14 @@
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol, assert_never
-from uuid import UUID, uuid4
 
 import polars as pl
 
 from guard_ensemble.guards import shieldgemma
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
+from guard_ensemble.services.db import RunCtx
 from guard_ensemble.util import PACKAGE_DIR, save_out_jsonl
 
 type Outs = list[list[str]]
@@ -270,7 +269,7 @@ def run_safe(guard: GuardModel, df: pl.DataFrame, validate: bool = True) -> Mode
 def run_safe_out(
     guard: GuardModel,
     df: pl.DataFrame,
-    id: UUID,
+    id: str,
     timestamp: str,
     out_dir: Path | None = None,
     validate: bool = True,
@@ -282,11 +281,13 @@ def run_safe_out(
     return guard_out
 
 
-def run_all(df: pl.DataFrame, out_dir: Path | None = None) -> ModelResult:
+def run_all(
+    df: pl.DataFrame, run_ctx: RunCtx, out_dir: Path | None = None
+) -> ModelResult:
     valid_df, invalid_df = validate_df(df)
 
-    id = uuid4()
-    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
+    id = run_ctx.run_id
+    ts = run_ctx.started_at.strftime("%Y-%m-%dT%H-%M-%SZ")
     invalid_stem = f"{ts}_ensemble-{id}_pipeline_invalid.json"
 
     if valid_df.is_empty() and not invalid_df.is_empty():

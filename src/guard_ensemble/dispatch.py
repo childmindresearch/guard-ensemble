@@ -1,16 +1,20 @@
+import json
 import traceback
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Protocol, assert_never
-from uuid import UUID, uuid4
 
 import polars as pl
 
 from guard_ensemble.domains import model as domain
+from guard_ensemble.domains.prompts import domain_prompts
 from guard_ensemble.guards import model as guard
 from guard_ensemble.llm.catalog import Model
+from guard_ensemble.services.db import RunCtx
 from guard_ensemble.util import save_out_jsonl
+
+PROMPTS = domain_prompts()
 
 
 class ModelDispatch(Protocol):
@@ -46,7 +50,7 @@ def model_dispatch(model: Model) -> ModelDispatch:
         case "qwen_guard":
             return guard.run_qwen_guard
         case "qwen3_4b_2507":
-            return domain.run
+            return lambda df, validate=True: domain.run(df, PROMPTS, validate=validate)
         case _:
             assert_never(model)
 
@@ -65,10 +69,16 @@ def run_safe(model: Model, df: pl.DataFrame, validate: bool = True) -> ModelResu
 ## Run Suite
 
 
+def build_run_ctx():
+    bs = json.dumps(PROMPTS, sort_keys=True).encode("utf-8")
+    prompts_digest = sha256(bs).hexdigest()
+    return RunCtx(pipeline_version="dev-alpha-0", prompts_version=prompts_digest)
+
+
 def run_safe_out(
     guard: Model,
     df: pl.DataFrame,
-    id: UUID,
+    id: str,
     timestamp: str,
     out_dir: Path | None = None,
     validate: bool = True,
@@ -80,11 +90,13 @@ def run_safe_out(
     return guard_out
 
 
-def run_all(df: pl.DataFrame, out_dir: Path | None = None) -> ModelResult:
+def run_all(
+    df: pl.DataFrame, run_ctx: RunCtx, out_dir: Path | None = None
+) -> ModelResult:
     valid_df, invalid_df = guard.validate_df(df)
 
-    id = uuid4()
-    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
+    id = run_ctx.run_id
+    ts = run_ctx.started_at.strftime("%Y-%m-%dT%H-%M-%SZ")
     invalid_stem = f"{ts}_ensemble-{id}_pipeline_invalid"
 
     if not invalid_df.is_empty():
