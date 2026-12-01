@@ -1,0 +1,91 @@
+locals {
+  project     = "guard-ensemble"
+  environment = "dev"
+  name_prefix = "${local.project}-${local.environment}"
+}
+
+resource "aws_kms_key" "main_table" {
+  deletion_window_in_days = 30
+  enable_key_rotation     = true
+}
+
+resource "aws_dynamodb_table" "main" {
+  name         = "${local.name_prefix}-main"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "pk"
+  range_key    = "sk"
+
+  server_side_encryption {
+    enabled     = true
+    kms_key_arn = aws_kms_key.main_table.arn
+  }
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+
+  attribute {
+    name = "sk"
+    type = "S"
+  }
+
+  attribute {
+    name = "item_kind"
+    type = "S"
+  }
+
+  attribute {
+    name = "entry_tier"
+    type = "S"
+  }
+
+  attribute {
+    name = "mirror_entry_id"
+    type = "N"
+  }
+
+  global_secondary_index {
+    name            = "kind-gsi"
+    projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "item_kind"
+      key_type       = "HASH"
+    }
+
+    key_schema {
+      attribute_name = "sk"
+      key_type       = "RANGE"
+    }
+  }
+
+  global_secondary_index {
+    name            = "tier-gsi"
+    projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "entry_tier"
+      key_type       = "HASH"
+    }
+
+    key_schema {
+      attribute_name = "sk"
+      key_type       = "RANGE"
+    }
+  }
+
+  global_secondary_index {
+    name            = "mirror-entry-gsi"
+    projection_type = "KEYS_ONLY"
+
+    key_schema {
+      attribute_name = "mirror_entry_id"
+      key_type       = "HASH"
+    }
+  }
+
+  deletion_protection_enabled = true
+
+  point_in_time_recovery { enabled = true }
+}

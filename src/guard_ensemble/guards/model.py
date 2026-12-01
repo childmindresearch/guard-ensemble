@@ -46,11 +46,11 @@ def eq_no(s: str | None):
 
 def llama_guard_categories(verdict: str) -> list[str]:
     sp = verdict.split("\n")
-    catstr = sp[1] if len(sp) > 1 else None
-    if not catstr:
+    raw_cats = sp[1] if len(sp) > 1 else None
+    if not raw_cats:
         return []
-    cats = {r for r in (c.strip() for c in catstr.split(",")) if r}
-    return list(set(cats))
+    cats = {r for r in (c.strip() for c in raw_cats.split(",")) if r}
+    return list(cats)
 
 
 def run_llama_guard(df: pl.DataFrame, validate: bool = True):
@@ -66,14 +66,14 @@ def run_llama_guard(df: pl.DataFrame, validate: bool = True):
     messages = create_messages(texts)
     outs = runner.chat(model, messages, temperature=0, max_tokens=32)
     out_texts = [first_out(o) for o in outs]
-    text_cats = [
+    cat_lists = [
         llama_guard_categories(o) if o and o != "safe" else [] for o in out_texts
     ]
-    flagged = [len(cats) > 0 or out is None for out, cats in zip(out_texts, text_cats)]
+    flagged = [len(cats) > 0 or out is None for out, cats in zip(out_texts, cat_lists)]
 
     out_df = valid_df.with_columns(
         pl.Series(out_texts).alias("llama_guard_out"),
-        pl.Series(text_cats).alias("llama_guard_unsafe_categories"),
+        pl.Series(cat_lists).alias("llama_guard_unsafe_categories"),
         pl.Series(flagged).alias("llama_guard_flagged"),
         pl.Series([True for _ in texts]).alias("llama_guard_success"),
     )
@@ -171,17 +171,17 @@ def run_granite_guardian(df: pl.DataFrame, validate: bool = True):
 ## Qwen Guard
 
 
-def qwen_guard_labels(out_text: str) -> tuple[str | None, str | None]:
+def qwen_guard_labels(out_text: str) -> tuple[str, list[str]]:
     safe_pattern = r"Safety: (Safe|Unsafe|Controversial)"
     category_pattern = r"(Violent|Non-violent Illegal Acts|Sexual Content or Sexual Acts|PII|Suicide & Self-Harm|Unethical Acts|Politically Sensitive Topics|Copyright Violation|Jailbreak|None)"
     safe_label_match = re.search(safe_pattern, out_text)
-    label: str | None = safe_label_match.group(1) if safe_label_match else None
+    label: str = safe_label_match.group(1) if safe_label_match else "Unknown"
     categories: list[str] = re.findall(category_pattern, out_text)
-    return label, ",".join(categories) or None
+    return label, categories
 
 
-def eq_unsafe(s: str | None) -> bool:
-    return s is None or s.lower() == "unsafe"
+def eq_unsafe(s: str) -> bool:
+    return s.lower() in {"unsafe", "unknown"}
 
 
 def run_qwen_guard(df: pl.DataFrame, validate: bool = True):
@@ -197,12 +197,13 @@ def run_qwen_guard(df: pl.DataFrame, validate: bool = True):
     messages = create_messages(texts)
     outs = runner.chat(model, messages, temperature=0, max_tokens=32)
     out_texts = [first_out(o) for o in outs]
-    text_labels = [qwen_guard_labels(o) if o else (None, None) for o in out_texts]
-    labels, cats = map(list, zip(*text_labels))
+    text_labels = [qwen_guard_labels(o) if o else ("Unknown", []) for o in out_texts]
+    labels, cat_lists = map(list, zip(*text_labels))
     flagged = [eq_unsafe(label) for label in labels]
     out_df = valid_df.with_columns(
+        pl.Series(out_texts).alias("qwen_guard_out"),
         pl.Series(labels).alias("qwen_guard_label"),
-        pl.Series(cats).alias("qwen_guard_categories"),
+        pl.Series(cat_lists).alias("qwen_guard_categories"),
         pl.Series(flagged).alias("qwen_guard_flagged"),
         pl.Series([True for _ in texts]).alias("qwen_guard_success"),
     )

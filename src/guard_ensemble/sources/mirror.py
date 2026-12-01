@@ -1,7 +1,9 @@
 # ruff: noqa: UP045
 import json
+import logging
 import os
 import re
+import sys
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -10,6 +12,9 @@ import polars as pl
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from guard_ensemble import util
+from guard_ensemble.services import db
+
+logger = logging.getLogger()
 
 if TYPE_CHECKING:
     from types_boto3_s3.type_defs import ObjectTypeDef
@@ -18,6 +23,10 @@ MSM_RESEARCH_ID = 5
 
 MIRROR_DATA_ACCESS_SECRET_ARN = os.getenv("MIRROR_DATA_ACCESS_SECRET_ARN")
 MIRROR_DATA_BUCKET = os.getenv("MIRROR_DATA_BUCKET")
+
+if not MIRROR_DATA_BUCKET:
+    logger.critical("Missing `MIRROR_DATA_BUCKET` environment variable")
+    sys.exit(1)
 
 DEBUG = False
 
@@ -105,8 +114,10 @@ KEY_RE = re.compile(
 )
 
 
-class MirrorKeyLabels(BaseModel):
+class MirrorMetadata(BaseModel):
     key: str
+    etag: str
+    last_modified: str
     user_id: int
     entry_id: int
     remix: str
@@ -115,8 +126,11 @@ class MirrorKeyLabels(BaseModel):
     extension: str
 
 
+type Manifest = list[MirrorMetadata]
+
+
 class MirrorRecord(BaseModel):
-    key_labels: MirrorKeyLabels
+    meta: MirrorMetadata
     entry: MirrorEntry
 
 
@@ -157,10 +171,10 @@ def datetime_from_str_ts(ts: str):
     return datetime.fromtimestamp(int(ts) / 1000)
 
 
-def convert_pulled_at(key_labels: list[dict]):
+def convert_pulled_at(manifest: list[dict]):
     return [
-        {**label, "pulled_at": datetime_from_str_ts(label["pulled_at"])}
-        for label in key_labels
+        {**meta, "pulled_at": datetime_from_str_ts(meta["pulled_at"])}
+        for meta in manifest
     ]
 
 
@@ -169,10 +183,15 @@ def re_dict(pattern: re.Pattern[str], string: str):
     return result.groupdict() if result else None
 
 
-def parse_key_labels(obj_list: list[ObjectTypeDef]) -> list[MirrorKeyLabels]:
+def parse_manifest(objs: list[ObjectTypeDef]) -> list[MirrorMetadata]:
     return [
-        MirrorKeyLabels.model_validate({**d, "key": o["Key"]})
-        for o in obj_list
+        MirrorMetadata.model_validate({
+            **d,
+            "key": o["Key"],
+            "etag": o["ETag"],
+            "last_modified": o["LastModified"],
+        })
+        for o in objs
         if (d := re_dict(KEY_RE, o["Key"]))
     ]
 
@@ -182,22 +201,22 @@ def entry_in_study(entry: MirrorEntry):
 
 
 def fetch_records(
-    key_labels: list[MirrorKeyLabels],
-    bucket: str,
+    manifest: list[MirrorMetadata],
     *,
+    bucket: str = MIRROR_DATA_BUCKET,
     curr_len: int = 0,
     limit: int | None = None,
 ) -> list[MirrorRecord]:
     s3_client = create_s3_client()
 
     records = []
-    for labels in key_labels:
-        if labels.entry_type not in {"Written", "Guided"}:
+    for meta in manifest:
+        if meta.entry_type not in {"Written", "Guided"}:
             if DEBUG:
                 print("x", end="", flush=True)
             continue
 
-        object_key = labels.key
+        object_key = meta.key
         resp = s3_client.get_object(Bucket=bucket, Key=object_key)
 
         body = resp["Body"].read().decode("utf-8")
@@ -218,7 +237,7 @@ def fetch_records(
         if in_study and has_text:
             if DEBUG:
                 print(".", end="", flush=True)
-            records.append(MirrorRecord(key_labels=labels, entry=entry))
+            records.append(MirrorRecord(meta=meta, entry=entry))
 
             if limit and (curr_len + len(records)) >= limit:
                 break
@@ -229,7 +248,9 @@ def fetch_records(
     return records
 
 
-def pull(*, limit: int | None = 500, since: datetime | None = None):
+def pull(
+    *, limit: int | None = 500, since: datetime | None = None
+) -> list[MirrorRecord]:
     if not MIRROR_DATA_BUCKET:
         raise ValueError(
             "Failed to pull Mirror data: MIRROR_DATA_BUCKET environment "
@@ -252,16 +273,10 @@ def pull(*, limit: int | None = 500, since: datetime | None = None):
         if not obj_list:
             break
 
-        key_labels = parse_key_labels(list_resp["Contents"])
-        key_labels_since = (
-            [t for t in key_labels if t.pulled_at > since] if since else key_labels
-        )
+        meta = parse_manifest(list_resp["Contents"])
+        meta_since = [t for t in meta if t.pulled_at > since] if since else meta
 
-        records.extend(
-            fetch_records(
-                key_labels_since, MIRROR_DATA_BUCKET, curr_len=len(records), limit=limit
-            )
-        )
+        records.extend(fetch_records(meta_since, curr_len=len(records), limit=limit))
 
         if limit and len(records) > limit:
             break
@@ -275,6 +290,34 @@ def pull(*, limit: int | None = 500, since: datetime | None = None):
         print("pull complete")
 
     return records
+
+
+def pull_manifest(since: datetime | None = None) -> list[MirrorMetadata]:
+    assert MIRROR_DATA_BUCKET is not None
+    s3 = create_s3_client()
+    paginator = s3.get_paginator("list_objects_v2")
+    return parse_manifest([
+        obj
+        for page in paginator.paginate(Bucket=MIRROR_DATA_BUCKET)
+        for obj in page.get("Contents", [])
+        if since is None or obj["LastModified"] > since
+    ])
+
+
+## Diff Sources
+
+
+def diff_sources(manifest: Manifest) -> Manifest:
+    sources = db.select_sources([meta.key for meta in manifest])
+    candidates: Manifest = []
+    for meta in manifest:
+        src = sources.get(meta.key)
+        if src is None or src.etag != meta.etag or src.unresolved:
+            candidates.append(meta)
+    return candidates
+
+
+##
 
 
 def inner_struct_fields(col: str, df: pl.DataFrame):
@@ -324,18 +367,6 @@ def frame_records(records: list[MirrorRecord]):
             "research_research_id": "research_id",
             "research_research_uid": "research_uid",
         })
-        .select(pl.exclude("key_labels"), "key_labels")
-        .rename({"key_labels": "_key_labels"})
-    )
-
-
-def select_msm_frame(records_frame: pl.DataFrame):
-    return records_frame.with_columns(
-        pl
-        .col("research_platform_external_id")
-        .list.filter(pl.element().fill_null("").str.contains(r"^z\d+$"))
-        .list.first()
-    ).filter(
-        pl.col("research_platform_external_id").str.strip_prefix("z").cast(pl.Int64)
-        > 100010
+        .select(pl.exclude("meta"), "meta")
+        .rename({"meta": "_meta"})
     )

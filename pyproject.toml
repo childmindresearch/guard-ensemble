@@ -27,7 +27,7 @@ requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["huggingface-hub>=2.4.0", "types-boto3[s3,secretsmanager]>=1.44.3"]
+dev = ["huggingface-hub>=2.4.0", "types-boto3[dynamodb,s3,secretsmanager]>=1.44.3"]
 # Keep `uv lock|sync` working in non-Linux environments
 gpu = [
   "vllm>=0.11; sys_platform == 'linux'",
@@ -42,6 +42,10 @@ find-links = ["https://github.com/EricLBuehler/mistral.rs/releases/expanded_asse
 
 [tool.pyrefly]
 search-path = [".", ".typings"]
+
+[tool.pyrefly.errors]
+unnecessary-comparison = "error"
+redundant-condition = "warn"
 
 [tool.ruff.format]
 preview = true

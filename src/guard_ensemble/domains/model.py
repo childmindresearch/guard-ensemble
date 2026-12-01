@@ -133,17 +133,17 @@ def chunked(items: list, size: int) -> list[list]:
     return [items[start : start + size] for start in range(0, len(items), size)]
 
 
-class DomainScore(TypedDict):
+class GateScore(TypedDict):
     tier_probs: dict[str, float]
     tier_mass: float
 
 
-type DomainScores = dict[str, DomainScore]
+type GateScores = dict[str, GateScore]
 
 
 def run_gate(
     rows: list[dict[str, Any]], prompts: dict[str, DomainPrompt]
-) -> tuple[list[DomainScores], dict[str, list[int]]]:
+) -> tuple[list[GateScores], dict[str, list[int]]]:
     """Gate every (entry, domain) in one domain-major batch. Returns the gate
     scores per row and, per domain, the indices of the rows to rate."""
     keys = list(prompts)
@@ -156,28 +156,18 @@ def run_gate(
         max_tokens=1,
         logprobs=LOGPROBS,
     )
-    scores: list[DomainScores] = [{} for _ in rows]
+    row_scores: list[GateScores] = [{} for _ in rows]
     to_rate: dict[str, list[int]] = {key: [] for key in keys}
     for key, domain_completions in zip(keys, chunked(completions, len(rows))):
         for index, completion in enumerate(domain_completions):
             probs, mass = gate_distribution(completion)
-            scores[index][key] = {"tier_probs": probs, "tier_mass": mass}
+            row_scores[index][key] = {"tier_probs": probs, "tier_mass": mass}
             if gate_passes(probs, mass):
                 to_rate[key].append(index)
-    return scores, to_rate
+    return row_scores, to_rate
 
 
 ## Rating stage
-
-
-def evidence_string(criterion: str, quotes: list[str]) -> str:
-    """'<criterion>: "quote", "quote"', the format yellow_concerns and the
-    inspect scripts read."""
-    if not quotes:
-        return criterion
-
-    quoted = ", ".join(f'"{quote}"' for quote in quotes)
-    return f"{criterion}: {quoted}"
 
 
 def parse_rating(
@@ -189,26 +179,36 @@ def parse_rating(
     try:
         rating = json.loads(text)
     except ValueError as exc:
-        unknown = {"tier": TIER_UNKNOWN, "timing": None, "flags": [], "evidence": ""}
+        unknown = {
+            "tier": TIER_UNKNOWN,
+            "timing": None,
+            "flags": [],
+            "criterion": None,
+            "quotes": [],
+        }
         return unknown, [f"json: {exc}"]
 
     errors: list[str] = []
     model_tier = rating.get("tier")
-    criterion = rating.get("criterion", "")
-    criterion_tier = criterion_tiers.get(criterion, TIER_UNKNOWN)
+    criterion = rating.get("criterion")
+    criterion_name = criterion if criterion else "<null>"
+    criterion_tier = (
+        criterion_tiers.get(criterion, TIER_UNKNOWN) if criterion else TIER_UNKNOWN
+    )
     if criterion_tier == TIER_UNKNOWN:
-        errors.append(f"unknown_criterion: {criterion!r}")
+        errors.append(f"unknown_criterion: {criterion_name!r}")
     elif criterion_tier != model_tier:
         errors.append(
             f"tier_mismatch: model tier {model_tier!r}, "
-            f"but criterion {criterion!r} is {criterion_tier}"
+            f"but criterion {criterion_name!r} is {criterion_tier}"
         )
     quotes = [quote for quote in rating.get("quotes", []) if quote]
     fields = {
         "tier": model_tier,
         "timing": rating.get("timing"),
         "flags": rating.get("flags", []),
-        "evidence": evidence_string(criterion, quotes),
+        "criterion": criterion,
+        "quotes": quotes,
     }
     return fields, errors
 
@@ -229,7 +229,7 @@ def rated_result(
     return result, errors
 
 
-def unscored_result(gate_score: DomainScore) -> DomainResult:
+def unscored_result(gate_score: GateScore) -> DomainResult:
     """A gated-out domain: green, carrying the gate's distribution so that
     every domain has a weight."""
     probs = gate_score["tier_probs"]
@@ -239,7 +239,8 @@ def unscored_result(gate_score: DomainScore) -> DomainResult:
         "confidence": probs.get("green"),
         "timing": None,
         "flags": [],
-        "evidence": "",
+        "criterion": None,
+        "quotes": [],
         "scored": False,
     }
 

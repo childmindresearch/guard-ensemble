@@ -1144,7 +1144,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "huggingface-hub" },
-    { name = "types-boto3", extra = ["s3", "secretsmanager"] },
+    { name = "types-boto3", extra = ["dynamodb", "s3", "secretsmanager"] },
 ]
 gpu = [
     { name = "fastokens", marker = "sys_platform == 'linux'" },
@@ -1171,7 +1171,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "huggingface-hub", specifier = ">=2.4.0" },
-    { name = "types-boto3", extras = ["s3", "secretsmanager"], specifier = ">=1.44.3" },
+    { name = "types-boto3", extras = ["dynamodb", "s3", "secretsmanager"], specifier = ">=1.44.3" },
 ]
 gpu = [
     { name = "fastokens", marker = "sys_platform == 'linux'" },
@@ -4134,11 +4134,23 @@ wheels = [
 ]
 
 [package.optional-dependencies]
+dynamodb = [
+    { name = "types-boto3-dynamodb" },
+]
 s3 = [
     { name = "types-boto3-s3" },
 ]
 secretsmanager = [
     { name = "types-boto3-secretsmanager" },
+]
+
+[[package]]
+name = "types-boto3-dynamodb"
+version = "1.44.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6d/76/94730f1bac076ff019fb9d7f8abbd66363fc278d1d111ab2b6a015e4fc56/types_boto3_dynamodb-1.44.0.tar.gz", hash = "sha256:0afc3871224d215ebd570a1c1e3cf63d39c8f8025b0952851f2c27b068e8e772", size = 52668, upload-time = "2026-11-10T22:44:40.997Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/63/d3/6516cddc7014d43136cdad2796804f22c4734e3389a396ef5b247b7e1f37/types_boto3_dynamodb-1.44.0-py3-none-any.whl", hash = "sha256:38853e4e37c10d3cdf5ee820edcd6bcc4d08370a3381c559914816579a56163d", size = 63294, upload-time = "2026-11-10T22:44:38.97Z" },
 ]
 
 [[package]]

@@ -1,30 +1,3 @@
-"""Child-process side: load one model, then serve batches until stdin closes.
-
-Started by scratch.runner as:
-
-    python -m scratch.worker <model>
-
-Protocol: one JSON object per line.
-  worker -> parent, once:   {"ok": true, "ready": true}  or  {"ok": false, "error": "..."}
-  parent -> worker:         {"mode": "chat"|"generate", "inputs": [...], "sampling": {...}}
-                            sampling may include "json_schema": a JSON schema the
-                            output is constrained to (vLLM structured outputs).
-  worker -> parent:         {"ok": true, "result": [[completion, ...], ...]}  or  {"ok": false, "error": "..."}
-
-A completion is the generated text, or, when sampling includes "logprobs",
-{"text": str, "logprobs": [{token: logprob, ...}, ...]} with one dict per
-generated token (the top-`logprobs` candidates plus the sampled token).
-
-vLLM's progress bar goes to the log: `tail -f scratch/logs/<model>.log`.
-
-The original stdout is reserved for the protocol; fd 1 is redirected to stderr
-(the log file) so vLLM's prints and child processes can't corrupt it.
-When stdin closes (parent stopped us or died), the worker exits.
-
-Model configs live in scratch/models.py. Importing this module is cheap (vllm
-is only imported in serve), so the parent can reload it without touching the GPU.
-"""
-
 import json
 import math
 import os
@@ -38,9 +11,6 @@ os.environ["VLLM_USE_FASTOKENS"] = "1"
 
 
 def _structured(schema: dict | None) -> dict:
-    """SamplingParams kwargs that constrain decoding to a JSON schema.
-    `json_schema` in a request's sampling dict is translated here because the
-    vLLM params object can't travel over the JSON protocol."""
     if schema is None:
         return {}
     from vllm.sampling_params import StructuredOutputsParams
@@ -101,11 +71,9 @@ def _completion(c, with_logprobs: bool):
         return c.text
     steps = []
     for step in c.logprobs or []:
-        # step: {token_id: Logprob(logprob, rank, decoded_token)}
         d: dict[str, float] = {}
         for tok_id, lp in step.items():
             key = lp.decoded_token if lp.decoded_token is not None else str(tok_id)
-            # Different ids can decode to the same text: add their probabilities.
             prev = d.get(key)
             if prev is None:
                 d[key] = lp.logprob

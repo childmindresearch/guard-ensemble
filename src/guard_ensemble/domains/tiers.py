@@ -13,18 +13,20 @@ class HighestTierResult:
     incomplete: bool
 
 
-def highest_tier(domain_tiers: dict[str, Tier | None]) -> HighestTierResult:
+def _maximum(domain_tiers: dict[str, Tier | None]) -> HighestTierResult:
     """
-    Return the highest tier among known domains; ignore `unknown`.
+    Return the highest tier among known domains, ignoring `unknown`.
 
     `incomplete` is True when no domains are present or any domain has tier ``None``.
     """
     if not domain_tiers:
         return HighestTierResult(tier=None, incomplete=True)
+
     known = [t for t in domain_tiers.values() if t is not None]
-    incomplete = any(t is None for t in domain_tiers.values())
+    incomplete = len(known) < len(domain_tiers)
+
     return HighestTierResult(
-        tier=max(known) if known else None,
+        tier=max(known, default=None),
         incomplete=incomplete,
     )
 
@@ -41,7 +43,7 @@ class EscalationResult:
 def _escalate(
     current: Tier | None,
     all_flags: AbstractSet[str],
-    yellow_count: int,
+    domain_tiers: dict[str, Tier | None],
 ) -> EscalationResult:
     """Raise Yellow to Red only. Never escalates Green. At most one tier."""
     if current != Tier.yellow:
@@ -52,6 +54,7 @@ def _escalate(
         if flag in all_flags:
             reasons.append(flag)
 
+    yellow_count = sum(1 for t in domain_tiers.values() if t == "yellow")
     if yellow_count >= 2:
         reasons.append("multi_domain_yellow")
 
@@ -69,7 +72,7 @@ class MinimumResult:
     reasons: list[str] = field(default_factory=list)
 
 
-def _minimums(
+def _minimum(
     age: int | None,
     all_flags: AbstractSet[str],
 ) -> MinimumResult:
@@ -90,7 +93,7 @@ def _minimums(
     return MinimumResult(tier=None, reasons=[])
 
 
-# ── Unknown-floor ────────────────────────────────────────────────────────────
+# Unknown Floor
 
 
 @dataclass
@@ -106,10 +109,7 @@ def _unknown_floor(incomplete: bool) -> UnknownFloorResult:
     return UnknownFloorResult(tier=None, reasons=[])
 
 
-# ── apply_floor ──────────────────────────────────────────────────────────────
-
-
-# ── floor_tier ───────────────────────────────────────────────────────────────
+# Floor Tier
 
 
 def _apply_floor(base: Tier | None, floor: Tier | None) -> Tier | None:

@@ -12,3 +12,4 @@ logs
 .clj-kondo
 .lsp/.cache
 .nrepl-port
+.terraform

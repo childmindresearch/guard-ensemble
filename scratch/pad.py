@@ -1,3 +1,6 @@
+import json
+from datetime import UTC, datetime
+
 import polars as pl  # noqa: F401
 
 import guard_ensemble.domains.model as domains
@@ -39,8 +42,8 @@ guards.run_llama_guard(labelled_df.head(100), validate=False)
 
 ## Mirror ----------------------------------------------------------------------
 
-records = mirror.pull(limit=1000)
+records = mirror.pull(limit=5000)
 
-mirror_df = mirror.select_msm_frame(mirror.frame_records(records))
+mirror_df = mirror.frame_records(records)
 
 p_result = dispatch.run_all(mirror_df, util.PACKAGE_DIR / "out" / "dispatch")
