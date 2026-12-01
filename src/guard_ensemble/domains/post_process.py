@@ -33,7 +33,6 @@ ENTRY_TIER_SCHEMA = {
 
 
 def entry_tier(row: dict[str, Any]) -> EntryTier:
-    """The entry's final tier, the reasons for it, and the yellow concerns."""
     results: dict[str, DomainResult] = row["domain_results"]
     domain_tiers = {domain: domain_tier(result) for domain, result in results.items()}
     raised_reasons = [
