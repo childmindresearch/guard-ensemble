@@ -8,15 +8,10 @@ Model = Literal[
     "qwen3_4b_2507",
 ]
 
-# *.jinja: newer HF repos ship the chat template as chat_template.jinja
-# instead of inside tokenizer_config.json.
-DEFAULT_ALLOW_PATTERNS = ["*.json", "*.safetensors", "*.jinja"]
-
 
 class ModelConfig(TypedDict):
     repo: str
     llm_kwargs: dict[str, Any]
-    allow_patterns: list[str] | None
 
 
 def model_config(model: Model) -> ModelConfig:
@@ -28,7 +23,6 @@ def model_config(model: Model) -> ModelConfig:
                     "max_model_len": 4096,
                     "quantization": "fp8_per_tensor",
                 },
-                "allow_patterns": DEFAULT_ALLOW_PATTERNS,
             }
         case "shieldgemma":
             return {
@@ -38,7 +32,6 @@ def model_config(model: Model) -> ModelConfig:
                     "quantization": "fp8_per_tensor",
                     "gpu_memory_utilization": 0.85,
                 },
-                "allow_patterns": DEFAULT_ALLOW_PATTERNS,
             }
         case "granite_guardian":
             return {
@@ -47,7 +40,6 @@ def model_config(model: Model) -> ModelConfig:
                     "max_model_len": 4096,
                     "quantization": "fp8_per_tensor",
                 },
-                "allow_patterns": DEFAULT_ALLOW_PATTERNS,
             }
         case "qwen_guard":
             return {
@@ -56,7 +48,6 @@ def model_config(model: Model) -> ModelConfig:
                     "max_model_len": 4096,
                     "quantization": "fp8_per_tensor",
                 },
-                "allow_patterns": DEFAULT_ALLOW_PATTERNS,
             }
         case "qwen3_4b_2507":
             return {
@@ -67,7 +58,6 @@ def model_config(model: Model) -> ModelConfig:
                     "disable_log_stats": False,
                     "max_num_seqs": 512,
                 },
-                "allow_patterns": DEFAULT_ALLOW_PATTERNS,
             }
 
 

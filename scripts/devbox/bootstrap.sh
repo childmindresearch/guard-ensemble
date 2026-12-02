@@ -27,7 +27,10 @@ sudo rm -rf /tmp/svim-k && mkdir /tmp/svim-k
 
 echo "> Wiped /tmp/svim-k"
 
-# sudo rsync -aH --info=progress2 "$SRC"/ /opt/dlami/nvme/hf-cache/
-# sudo chown -R "$(id -u):$(id -g)" /opt/dlami/nvme/hf-cache
-#
-# echo "> Synced /opt/dlami/nvme/hf-cache and assigned ownership"
+mkdir -p /opt/dlami/nvme/models
+
+sudo chown -R "$(id -u):$(id -g)" /opt/dlami/nvme/models
+
+s5cmd sync 's3://devbox-hf-cache/models/*' /opt/dlami/nvme/models/
+
+echo "> Synced /opt/dlami/nvme/hf-cache and assigned ownership"

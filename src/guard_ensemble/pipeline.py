@@ -1,0 +1,106 @@
+import logging
+import sys
+from pathlib import Path
+
+import polars as pl
+
+from guard_ensemble import dispatch
+from guard_ensemble.dispatch import ModelSuccess
+from guard_ensemble.services import db
+from guard_ensemble.sources import mirror
+
+logger = logging.getLogger(__name__)
+
+
+def obj_keys(df: pl.DataFrame) -> list[str]:
+    if df.is_empty() or "_meta" not in df.columns:
+        return []
+    return df["_meta"].struct.field("key").to_list()
+
+
+def complete_run(ctx: db.RunCtx, counts: db.RunCounts) -> db.Run:
+    run_record = db.to_run(ctx, counts)
+    db.put_run(run_record)
+    logger.info("run %s completed: %s", ctx.run_id, counts)
+    return run_record
+
+
+def run(*, out_dir: Path | None = None, rebuild: bool = False) -> db.Run:
+    ctx = db.create_run_ctx()
+    logger.info("run %s started", ctx.run_id)
+
+    manifest = mirror.pull_manifest()
+    diff = mirror.diff_sources(manifest, init_all=rebuild)
+    pending = diff.pending
+    if not pending:
+        return complete_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))
+
+    records = mirror.fetch_records(pending)
+    fetched_keys = {r.meta.key for r in records}
+    df = mirror.frame_records(records)
+
+    result = dispatch.run_all(df, ctx, out_dir)
+
+    if not result.success:
+        invalid_keys = set(obj_keys(result.tagged_df))
+        statuses = db.source_statuses(
+            pending,
+            fetched_keys=fetched_keys,
+            invalid_keys=invalid_keys,
+            unlinked_keys=set(),
+        )
+        db.put_sources(pending, statuses, ctx, existing=diff.sources, overwrite=rebuild)
+        return complete_run(
+            ctx,
+            db.run_counts(diff, n_fetched=len(records), n_invalid=len(invalid_keys)),
+        )
+
+    assert isinstance(result, ModelSuccess)
+    invalid_keys = set(obj_keys(result.invalid_df))
+    n_invalid = len(invalid_keys)
+
+    if db.domain_failed(result.tagged_df):
+        n_failed = len(records) - n_invalid
+        db.put_sources(pending, "failed", ctx, existing=diff.sources, overwrite=rebuild)
+        complete_run(
+            ctx,
+            db.run_counts(
+                diff,
+                n_fetched=len(records),
+                n_invalid=n_invalid,
+                combined_df=result.tagged_df,
+                n_failed=n_failed,
+            ),
+        )
+        logger.error("run %s: domain stage failed for %d rows", ctx.run_id, n_failed)
+        sys.exit(1)
+
+    combined_df = result.tagged_df
+
+    assessments, unlinked_keys = db.to_assessments(combined_df, ctx)
+    n_written = db.put_assessments(assessments)
+
+    # TBD
+    n_superseded = 0
+
+    statuses = db.source_statuses(
+        pending,
+        fetched_keys=fetched_keys,
+        invalid_keys=invalid_keys,
+        unlinked_keys=set(unlinked_keys),
+    )
+    db.put_sources(pending, statuses, ctx, existing=diff.sources, overwrite=rebuild)
+
+    return complete_run(
+        ctx,
+        db.run_counts(
+            diff,
+            n_fetched=len(records),
+            n_invalid=n_invalid,
+            combined_df=combined_df,
+            assessments=assessments,
+            unlinked_keys=unlinked_keys,
+            n_written=n_written,
+            n_superseded=n_superseded,
+        ),
+    )

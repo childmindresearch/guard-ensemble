@@ -18,3 +18,7 @@ output "dashboard_role_arn" {
   value = aws_iam_role.dashboard.arn
 }
 
+output "assessment_api_url" {
+  value = aws_lambda_function_url.assessment_api.function_url
+}
+

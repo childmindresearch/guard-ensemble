@@ -1,7 +1,7 @@
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, assert_never
+from typing import Literal, Protocol
 
 import polars as pl
 
@@ -74,7 +74,7 @@ def run_llama_guard(df: pl.DataFrame, validate: bool = True):
         pl.Series(out_texts).alias("llama_guard_out"),
         pl.Series(cat_lists).alias("llama_guard_unsafe_categories"),
         pl.Series(flagged).alias("llama_guard_flagged"),
-        pl.Series([True for _ in texts]).alias("llama_guard_success"),
+        pl.lit(True).alias("llama_guard_success"),
     )
 
     return out_df, invalid_df
@@ -121,7 +121,7 @@ def run_shieldgemma(df: pl.DataFrame, validate: bool = True):
 
     res_df = pl.from_dicts(results, schema=SHIELDGEMMA_RESULT_SCHEMA)
     out_df = valid_df.hstack(res_df).with_columns(
-        pl.Series([True for _ in texts]).alias("shieldgemma_success")
+        pl.lit(True).alias("shieldgemma_success")
     )
 
     return out_df, invalid_df
@@ -161,7 +161,7 @@ def run_granite_guardian(df: pl.DataFrame, validate: bool = True):
     out_df = valid_df.with_columns(
         pl.Series(out_texts).alias("granite_guardian_out"),
         pl.Series(flagged).alias("granite_guardian_flagged"),
-        pl.Series([True for _ in texts]).alias("granite_guardian_success"),
+        pl.lit(True).alias("granite_guardian_success"),
     )
 
     return out_df, invalid_df
@@ -204,7 +204,7 @@ def run_qwen_guard(df: pl.DataFrame, validate: bool = True):
         pl.Series(labels).alias("qwen_guard_label"),
         pl.Series(cat_lists).alias("qwen_guard_categories"),
         pl.Series(flagged).alias("qwen_guard_flagged"),
-        pl.Series([True for _ in texts]).alias("qwen_guard_success"),
+        pl.lit(True).alias("qwen_guard_success"),
     )
 
     return out_df, invalid_df
@@ -249,8 +249,6 @@ def guard_runner(model: GuardModel) -> ModelDispatch:
             return run_granite_guardian
         case "qwen_guard":
             return run_qwen_guard
-        case _:
-            assert_never(model)
 
 
 def run_safe(guard: GuardModel, df: pl.DataFrame, validate: bool = True) -> ModelResult:

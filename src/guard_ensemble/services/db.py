@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import math
 import os
@@ -8,17 +9,23 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Any, Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 from uuid import uuid4
 
 import boto3
 import polars as pl
+from boto3.dynamodb.conditions import ConditionBase, Key
 from botocore.exceptions import ClientError
 from pydantic import BaseModel, ConfigDict, Field
-from types_boto3_dynamodb.service_resource import DynamoDBServiceResource, Table
 
+from guard_ensemble.domains.config import PROMPTS_DIR
 from guard_ensemble.domains.types import Tier
-from guard_ensemble.sources.mirror import MSM_RESEARCH_ID, Manifest
+
+if TYPE_CHECKING:
+    from types_boto3_dynamodb.service_resource import DynamoDBServiceResource, Table
+
+    from guard_ensemble.sources.mirror import Manifest, SourceDiff
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +47,6 @@ BATCH_GET_MAX_KEYS = 100
 BATCH_GET_MAX_RETRIES = 6
 
 GUARDS = ("llama_guard", "shieldgemma", "granite_guardian", "qwen_guard")
-DOMAIN_MODEL = "qwen3_4b_2507"
 SHIELDGEMMA_POLICIES = (
     "dangerous_content",
     "harassment",
@@ -96,8 +102,9 @@ class RunCtx(BaseModel):
     artifact_uri: str | None = None
 
 
-class Run(RunCtx):
-    finished_at: datetime
+class RunCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     n_listed: int = 0
     n_new: int = 0
     n_changed: int = 0
@@ -113,6 +120,12 @@ class Run(RunCtx):
     domain_failed: bool = False
 
 
+class Run(RunCtx, RunCounts):
+    model_config = ConfigDict(extra="forbid")
+
+    finished_at: datetime
+
+
 class Assessment(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -124,7 +137,7 @@ class Assessment(BaseModel):
     # Mirror
     mirror_entry_id: int
     mirror_user_id: int
-    mirror_research_id: int = MSM_RESEARCH_ID
+    mirror_research_id: int
     mirror_entry_date: datetime
     mirror_entry_type: str
     mirror_key: str
@@ -297,6 +310,7 @@ def put_sources(
     run_ctx: RunCtx,
     existing: Mapping[str, Source] | None = None,
     table: Table | None = None,
+    overwrite: bool = False,
 ) -> int:
     table = table or get_table()
     existing = existing or {}
@@ -320,14 +334,19 @@ def put_sources(
             run_id=run_ctx.run_id,
             processed_at=now,
         )
+        kwargs: dict[str, Any] = {}
+        if overwrite is False:
+            kwargs["ConditionExpression"] = (
+                "attribute_not_exists(etag) OR etag <> :etag OR #s = :failed"
+            )
+            kwargs["ExpressionAttributeNames"] = {"#s": "status"}
+            kwargs["ExpressionAttributeValues"] = {
+                ":etag": meta.etag,
+                ":failed": "failed",
+            }
         try:
             table.put_item(
-                Item=to_item(src, source_key(meta.key), item_kind="source"),
-                ConditionExpression=(
-                    "attribute_not_exists(etag) OR etag <> :etag OR #s = :failed"
-                ),
-                ExpressionAttributeNames={"#s": "status"},
-                ExpressionAttributeValues={":etag": meta.etag, ":failed": "failed"},
+                Item=to_item(src, source_key(meta.key), item_kind="source"), **kwargs
             )
             n += 1
         except ClientError as exc:
@@ -342,26 +361,111 @@ def put_sources(
 ## Write Run Item
 
 
-def put_run(
-    run_ctx: RunCtx, counts: Mapping[str, Any], table: Table | None = None
-) -> Run:
+def create_run_ctx(artifact_uri: str | None = None) -> RunCtx:
+    return RunCtx(
+        pipeline_version="dev-alpha-0",
+        prompts_version=prompts_version(),
+        artifact_uri=artifact_uri,
+    )
+
+
+def to_run(run_ctx: RunCtx, counts: RunCounts) -> Run:
+    return Run.model_validate({
+        **run_ctx.model_dump(),
+        "finished_at": datetime.now(UTC),
+        **counts.model_dump(),
+    })
+
+
+def tier_counts(assessments: list[Assessment]) -> dict[str, int]:
+    counts = {t.name: 0 for t in Tier}
+    for a in assessments:
+        counts[a.entry_tier.name] += 1
+    return counts
+
+
+def guard_failures(combined_df: pl.DataFrame) -> list[str]:
+    return [
+        g
+        for g in GUARDS
+        if f"{g}_success" in combined_df.columns
+        and not combined_df[f"{g}_success"].fill_null(False).all()
+    ]
+
+
+def domain_failed(combined_df: pl.DataFrame) -> bool:
+    col = "domain_success"
+    return col not in combined_df.columns or not combined_df[col].fill_null(False).any()
+
+
+def source_statuses(
+    pending: Manifest,
+    *,
+    fetched_keys: set[str],
+    invalid_keys: set[str],
+    unlinked_keys: set[str],
+) -> dict[str, SourceStatus]:
+    out: dict[str, SourceStatus] = {}
+    for meta in pending:
+        k = meta.key
+        if k not in fetched_keys:
+            out[k] = "skipped_type"
+        elif k in invalid_keys:
+            out[k] = "invalid"
+        elif k in unlinked_keys:
+            out[k] = "unlinked"
+        else:
+            out[k] = "assessed"
+    return out
+
+
+def run_counts(
+    diff: SourceDiff,
+    *,
+    n_fetched: int,
+    n_invalid: int,
+    combined_df: pl.DataFrame | None = None,
+    assessments: list[Assessment] | None = None,
+    unlinked_keys: list[str] | None = None,
+    n_written: int = 0,
+    n_superseded: int = 0,
+    n_failed: int = 0,
+) -> RunCounts:
+    assessments = assessments or []
+    counts = RunCounts(
+        n_listed=diff.n_listed,
+        n_new=len(diff.new),
+        n_changed=len(diff.changed),
+        n_fetched=n_fetched,
+        n_invalid=n_invalid,
+        n_unlinked=len(unlinked_keys or []),
+        n_written=n_written,
+        n_superseded=n_superseded,
+        n_failed=n_failed,
+        tier_counts=tier_counts(assessments),
+    )
+    if combined_df is not None:
+        counts.guard_failures = guard_failures(combined_df)
+        counts.domain_failed = domain_failed(combined_df)
+    return counts
+
+
+def put_run(run: Run, table: Table | None = None) -> None:
     table = table or get_table()
-    run = Run(**run_ctx.model_dump(), finished_at=datetime.now(UTC), **counts)
     table.put_item(
         Item=to_item(run, run_key(run.run_id, run.started_at), item_kind="run")
     )
-    logger.info("put_run: %s written (%s)", run.run_id, run.started_at.isoformat())
-    return run
+    logger.info("put_run: %s written (%s)", run.run_id, iso_utc(run.started_at))
 
 
 ## Map Dispatch Output -> Assessments
 
 
-def participant_code(row: Mapping[str, Any]) -> str | None:
+def participant_code(row: Mapping[str, Any], research_id: int) -> str | None:
     ids = row.get("research_id") or []
     codes = row.get("research_platform_external_id") or []
     for res_id, code in zip(ids, codes, strict=False):
-        if res_id == MSM_RESEARCH_ID:
+        if res_id == research_id:
             return code
     return None
 
@@ -401,10 +505,12 @@ def _domain_detail(row: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def to_assessment(row: Mapping[str, Any], run_ctx: RunCtx) -> Assessment | None:
-    if not row.get(f"{DOMAIN_MODEL}_success") or row.get("entry_tier") is None:
+def to_assessment(
+    row: Mapping[str, Any], run_ctx: RunCtx, research_id: int
+) -> Assessment | None:
+    if not row.get("domain_success") or row.get("entry_tier") is None:
         return None
-    code = participant_code(row)
+    code = participant_code(row, research_id)
     if code is None:
         return None
 
@@ -417,6 +523,7 @@ def to_assessment(row: Mapping[str, Any], run_ctx: RunCtx) -> Assessment | None:
         participant_code=code,
         mirror_entry_id=meta["entry_id"],
         mirror_user_id=meta["user_id"],
+        mirror_research_id=research_id,
         mirror_entry_date=row["entry_date"],
         mirror_entry_type=row["entry_type"],
         mirror_key=meta["key"],
@@ -444,15 +551,17 @@ def to_assessment(row: Mapping[str, Any], run_ctx: RunCtx) -> Assessment | None:
 
 def to_assessments(
     combined_df: pl.DataFrame, run_ctx: RunCtx
-) -> tuple[list[Assessment], list[int]]:
+) -> tuple[list[Assessment], list[str]]:
+    from guard_ensemble.sources.mirror import MSM_RESEARCH_ID
+
     assessments: list[Assessment] = []
-    unlinked: list[int] = []
+    unlinked: list[str] = []
     for row in combined_df.iter_rows(named=True):
-        a = to_assessment(row, run_ctx)
+        a = to_assessment(row, run_ctx, MSM_RESEARCH_ID)
         if a is not None:
             assessments.append(a)
         elif row.get("entry_tier") is not None:
-            unlinked.append(row["_meta"]["entry_id"])
+            unlinked.append(row["_meta"]["key"])
     return assessments, unlinked
 
 
@@ -481,6 +590,40 @@ def put_assessments(records: list[Assessment], table: Table | None = None) -> in
             )
     logger.info("put_assessments: %d/%d written", n, len(records))
     return n
+
+
+class TierQuery(TypedDict):
+    IndexName: str
+    KeyConditionExpression: ConditionBase
+    ExclusiveStartKey: NotRequired[dict[str, Any]]
+
+
+def assessments_by_tier(tier: Tier, table: Table | None = None) -> list[Assessment]:
+    entry_tier = tier.name
+    table = table or get_table()
+    items: list[dict[str, Any]] = []
+
+    kwargs: TierQuery = {
+        "IndexName": "tier-gsi",
+        "KeyConditionExpression": Key("entry_tier").eq(entry_tier),
+    }
+    while True:
+        page = table.query(**kwargs)
+        items.extend(page["Items"])
+        if "LastEvaluatedKey" not in page:
+            return [
+                Assessment.model_validate({**item, "entry_tier": entry_tier})
+                for item in items
+                if (entry_tier := Tier.__members__.get(item.get("entry_tier") or ""))
+            ]
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def risk_assessments(table: Table | None = None) -> list[Assessment]:
+    table = table or get_table()
+    red_as = assessments_by_tier(Tier.red, table)
+    yellow_as = assessments_by_tier(Tier.yellow, table)
+    return red_as + yellow_as
 
 
 ## Supersede Assessments (TBD)
@@ -536,3 +679,14 @@ def pipeline_version() -> str:
     except OSError, subprocess.CalledProcessError:
         return "unknown"
 
+
+def prompts_version(prompts_dir: Path = PROMPTS_DIR) -> str:
+    h = hashlib.sha256()
+    for path in sorted(p for p in prompts_dir.rglob("*") if p.is_file()):
+        rel = path.relative_to(prompts_dir)
+        if rel.parts[0] == "kev":
+            continue
+        h.update(str(rel).encode())
+        h.update(b"\0")
+        h.update(path.read_bytes())
+    return f"sha256:{h.hexdigest()}"

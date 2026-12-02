@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -117,7 +118,7 @@ KEY_RE = re.compile(
 class MirrorMetadata(BaseModel):
     key: str
     etag: str
-    last_modified: str
+    last_modified: datetime
     user_id: int
     entry_id: int
     remix: str
@@ -307,14 +308,33 @@ def pull_manifest(since: datetime | None = None) -> list[MirrorMetadata]:
 ## Diff Sources
 
 
-def diff_sources(manifest: Manifest) -> Manifest:
+@dataclass(frozen=True)
+class SourceDiff:
+    n_listed: int
+    sources: dict[str, db.Source]
+    new: Manifest
+    changed: Manifest
+    retry: Manifest
+
+    @property
+    def pending(self) -> Manifest:
+        return [*self.new, *self.changed, *self.retry]
+
+
+def diff_sources(manifest: Manifest, init_all: bool = False) -> SourceDiff:
     sources = db.select_sources([meta.key for meta in manifest])
-    candidates: Manifest = []
+    new: Manifest = []
+    changed: Manifest = []
+    retry: Manifest = []
     for meta in manifest:
         src = sources.get(meta.key)
-        if src is None or src.etag != meta.etag or src.unresolved:
-            candidates.append(meta)
-    return candidates
+        if src is None:
+            new.append(meta)
+        elif src.etag != meta.etag:
+            changed.append(meta)
+        elif src.unresolved or init_all:
+            retry.append(meta)
+    return SourceDiff(len(manifest), sources, new, changed, retry)
 
 
 ##

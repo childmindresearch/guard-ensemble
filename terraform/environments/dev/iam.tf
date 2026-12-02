@@ -1,11 +1,14 @@
 data "aws_caller_identity" "current" {}
 
-locals {
-  account_root    = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
-  devbox_role_arn = "arn:aws:iam::103625405479:role/terraform-2cdc9f91b0e0d288611c36fd3f"
+data "aws_iam_role" "devbox" {
+  name = "redactor-devbox"
+}
 
-  pipeline_principals  = [local.account_root, local.devbox_role_arn]
-  dashboard_principals = [local.account_root, local.devbox_role_arn]
+locals {
+  account_root = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+
+  pipeline_principals  = [local.account_root]
+  dashboard_principals = [local.account_root]
 
   table_arns = [
     aws_dynamodb_table.main.arn,
@@ -71,7 +74,6 @@ data "aws_iam_policy_document" "pipeline" {
 
 resource "aws_iam_role" "pipeline" {
   name               = "${local.name_prefix}-pipeline"
-  description        = "guard-ensemble pipeline: writes risk assessments to ${aws_dynamodb_table.main.name}"
   assume_role_policy = data.aws_iam_policy_document.pipeline_assume.json
 }
 
@@ -121,3 +123,12 @@ resource "aws_iam_role_policy" "dashboard" {
   policy = data.aws_iam_policy_document.dashboard.json
 }
 
+#
+# NOTE: Devbox table access is temporary - remove for production deploys
+#
+
+resource "aws_iam_role_policy" "devbox_table_access" {
+  name   = "devbox-table-access"
+  role   = data.aws_iam_role.devbox.id
+  policy = data.aws_iam_policy_document.pipeline.json
+}

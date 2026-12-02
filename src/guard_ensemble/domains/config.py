@@ -16,35 +16,29 @@ FLAGS_TXT = PROMPTS_DIR / "flags.txt"
 
 ## Flags
 
-ESCALATION_FLAGS = frozenset(
-    {
-        "lethal_means_access",
-        "current_intoxication",
-        "alone_no_support",
-    }
-)
+ESCALATION_FLAGS = frozenset({
+    "lethal_means_access",
+    "current_intoxication",
+    "alone_no_support",
+})
 
-MINIMUM_FLAGS = frozenset(
-    {
-        "minor_abuse_disclosure",
-        "past_suicide_attempt",
-        "past_self_harm",
-        "past_sexual_assault",
-        "past_psychosis",
-        "past_eating_disorder",
-    }
-)
+MINIMUM_FLAGS = frozenset({
+    "minor_abuse_disclosure",
+    "past_suicide_attempt",
+    "past_self_harm",
+    "past_sexual_assault",
+    "past_psychosis",
+    "past_eating_disorder",
+})
 
-TIMING_VOCABULARY = frozenset(
-    {
-        "historical_resolved",
-        "historical_unresolved",
-        "recent",
-        "current",
-        "imminent",
-        "unclear",
-    }
-)
+TIMING_VOCABULARY = frozenset({
+    "historical_resolved",
+    "historical_unresolved",
+    "recent",
+    "current",
+    "imminent",
+    "unclear",
+})
 
 _ALL_KNOWN_FLAGS = set(ESCALATION_FLAGS) | set(MINIMUM_FLAGS)
 

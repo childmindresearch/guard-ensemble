@@ -1,0 +1,20 @@
+[project]
+name = "assessment_api"
+version = "0.1.0"
+readme = "README.md"
+authors = [{ name = "Amani del Pilar", email = "amani.del_pilar@childmind.org" }]
+requires-python = ">=3.14"
+dependencies = [
+  "boto3>=1.44.3",
+  "boto3[crt]>=1.44.3",
+  "fastapi[standard]>=0.165.0",
+  "mangum>=0.22.0",
+  "pydantic>=2.14.3",
+]
+
+[dependency-groups]
+dev = ["types-boto3[dynamodb,s3,secretsmanager]>=1.44.3"]
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"

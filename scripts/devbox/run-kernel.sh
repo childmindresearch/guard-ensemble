@@ -56,6 +56,8 @@ docker run \
   --gpus all \
   --network host \
   -e HOME=/tmp \
+  -e GUARD_ENSEMBLE_TABLE=guard-ensemble-dev-main \
+  -e GUARD_ENSEMBLE_VERSION="dev-alpha-0" \
   -e MIRROR_DATA_ACCESS_KEY_ID \
   -e MIRROR_DATA_SECRET_ACCESS_KEY \
   -e MIRROR_DATA_BUCKET \

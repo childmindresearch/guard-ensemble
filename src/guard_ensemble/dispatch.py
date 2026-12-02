@@ -1,9 +1,7 @@
-import json
 import traceback
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
-from typing import Protocol, assert_never
+from typing import Protocol
 
 import polars as pl
 
@@ -51,8 +49,6 @@ def model_dispatch(model: Model) -> ModelDispatch:
             return guard.run_qwen_guard
         case "qwen3_4b_2507":
             return lambda df, validate=True: domain.run(df, PROMPTS, validate=validate)
-        case _:
-            assert_never(model)
 
 
 def run_safe(model: Model, df: pl.DataFrame, validate: bool = True) -> ModelResult:
@@ -67,12 +63,6 @@ def run_safe(model: Model, df: pl.DataFrame, validate: bool = True) -> ModelResu
 
 
 ## Run Suite
-
-
-def build_run_ctx():
-    bs = json.dumps(PROMPTS, sort_keys=True).encode("utf-8")
-    prompts_digest = sha256(bs).hexdigest()
-    return RunCtx(pipeline_version="dev-alpha-0", prompts_version=prompts_digest)
 
 
 def run_safe_out(

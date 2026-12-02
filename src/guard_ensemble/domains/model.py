@@ -309,6 +309,7 @@ def run(
         pl.Series(incomplete).alias("domain_incomplete"),
         pl.Series(cp_errors).alias("custom_prompt_errors"),
         pl.Series(raw, dtype=raw_dtype).alias("domain_raw"),
+        pl.lit(True).alias("domain_success"),
     )
 
     return with_entry_tier(out), df.clone().clear()
