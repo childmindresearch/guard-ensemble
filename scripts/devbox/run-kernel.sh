@@ -68,16 +68,19 @@ docker run \
   --gpus all \
   --network host \
   -v /opt/dlami/nvme/models:/models \
-  -v vllm-cache:/tmp/.cache/vllm \
+  -v vllm-cache:/tmp/.cache \
   -v "$SOCKET_DIR":/run/kernel \
   -v "$PWD:/app" \
   -v ~/.aws/config:/tmp/.aws/config:ro \
   -v "$creds:/run/secrets/aws-credentials:ro" \
+  -e USER="$(id -un)" \
+  -e TORCHINDUCTOR_CACHE_DIR=/tmp/.cache/torchinductor \
   -e HOME=/tmp \
   -e GUARD_ENSEMBLE_TABLE=guard-ensemble-dev-main \
   -e GUARD_ENSEMBLE_VERSION=dev-alpha-0 \
   -e MIRROR_DATA_BUCKET \
   -e MIRROR_DATA_PROFILE=data \
+  -e MIRROR_RESEARCH_ID=5 \
   -e JUPYTER_RUNTIME_DIR=/run/kernel \
   -e AWS_CONFIG_FILE=/tmp/.aws/config \
   -e AWS_PROFILE=pipeline \

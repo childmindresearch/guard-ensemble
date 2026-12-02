@@ -6,6 +6,8 @@ legacy/
 kev/
 data/
 out/
+api/build/
+api/.env.local
 inspect/
 scratch/
 scripts/

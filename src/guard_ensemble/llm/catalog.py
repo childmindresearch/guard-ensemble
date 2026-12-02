@@ -13,7 +13,7 @@ Model = Guard | Domain
 
 GUARD_KEYS: frozenset[Guard] = frozenset(get_args(Guard))
 
-MODEL_KEYS: frozenset[Model] = frozenset(get_args(Model))
+MODEL_KEYS: frozenset[Model] = frozenset({*GUARD_KEYS, *get_args(Domain)})
 
 
 class ModelConfig(TypedDict):

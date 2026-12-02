@@ -1,22 +1,18 @@
 import hashlib
 import logging
-import math
 import os
 import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from decimal import Decimal
-from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import polars as pl
 from botocore.exceptions import ClientError
 from guard_ensemble_core import util
-from guard_ensemble_core.db import client, config
+from guard_ensemble_core.db import client, helpers
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.types import Tier
-from pydantic import BaseModel
 
 from guard_ensemble import env
 from guard_ensemble.domains.config import PROMPTS_DIR
@@ -31,59 +27,33 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-## Keys
+## Versions
 
 
-def source_pk(key: str) -> str:
-    return f"{config.SOURCE_PK_PREFIX}{key}"
+def pipeline_version() -> str:
+    if v := os.getenv("GUARD_ENSEMBLE_VERSION"):
+        return v
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except OSError, subprocess.CalledProcessError:
+        return "unknown"
 
 
-def source_key(key: str) -> dict[str, str]:
-    return {"pk": source_pk(key), "sk": config.SOURCE_SK}
-
-
-def run_key(run_id: str, started_at: datetime) -> dict[str, str]:
-    return {
-        "pk": f"{config.RUN_PK_PREFIX}{run_id}",
-        "sk": f"{config.RUN_SK_PREFIX}{util.iso_utc(started_at)}",
-    }
-
-
-def _chunks[T](xs: list[T], n: int):
-    for i in range(0, len(xs), n):
-        yield xs[i : i + n]
-
-
-## Serialisation
-
-
-def _to_dynamo(value: Any) -> Any:
-    match value:
-        case bool():
-            return value
-        case Enum():
-            return value.name
-        case datetime():
-            return util.iso_utc(value)
-        case float():
-            if math.isnan(value) or math.isinf(value):
-                return None
-            return Decimal(str(round(value, config.DECIMAL_PLACES)))
-        case dict():
-            return {
-                k: v
-                for k, v in ((k, _to_dynamo(v)) for k, v in value.items())
-                if v is not None
-            }
-        case list() | tuple():
-            return [_to_dynamo(v) for v in value]
-        case _:
-            return value
-
-
-def to_item(model: BaseModel, key: Mapping[str, str], **extra: Any) -> dict[str, Any]:
-    body = model.model_dump(mode="python", by_alias=True, exclude_none=True)
-    return {**key, **_to_dynamo(body), **extra}
+def prompts_version(prompts_dir: Path = PROMPTS_DIR) -> str:
+    h = hashlib.sha256()
+    for path in sorted(p for p in prompts_dir.rglob("*") if p.is_file()):
+        rel = path.relative_to(prompts_dir)
+        if rel.parts[0] == "kev":
+            continue
+        h.update(str(rel).encode())
+        h.update(b"\0")
+        h.update(path.read_bytes())
+    return f"sha256:{h.hexdigest()}"
 
 
 ## Write Source Items
@@ -131,7 +101,10 @@ def put_sources(
             }
         try:
             table.put_item(
-                Item=to_item(src, source_key(meta.key), item_kind="source"), **kwargs
+                Item=helpers.unpack_entity(
+                    src, helpers.source_key(meta.key), item_kind="source"
+                ),
+                **kwargs,
             )
             n += 1
         except ClientError as exc:
@@ -238,7 +211,9 @@ def run_counts(
 def put_run(run: S.Run, table: Table | None = None) -> None:
     table = table or client.get_table(env.TABLE_NAME)
     table.put_item(
-        Item=to_item(run, run_key(run.run_id, run.started_at), item_kind="run")
+        Item=helpers.unpack_entity(
+            run, helpers.run_key(run.run_id, run.started_at), item_kind="run"
+        )
     )
     logger.info("put_run: %s written (%s)", run.run_id, util.iso_utc(run.started_at))
 
@@ -357,7 +332,7 @@ def put_assessments(records: list[S.Assessment], table: Table | None = None) -> 
     for a in records:
         try:
             table.put_item(
-                Item=to_item(a, {"pk": a.pk, "sk": a.sk}),
+                Item=helpers.unpack_entity(a, {"pk": a.pk, "sk": a.sk}),
                 ConditionExpression=(
                     "attribute_not_exists(assessed_at) OR assessed_at <= :assessed_at"
                 ),
@@ -410,32 +385,3 @@ def put_assessments(records: list[S.Assessment], table: Table | None = None) -> 
 #             )
 #             n += 1
 #     return n
-
-
-## Versions
-
-
-def pipeline_version() -> str:
-    if v := os.getenv("GUARD_ENSEMBLE_VERSION"):
-        return v
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-    except OSError, subprocess.CalledProcessError:
-        return "unknown"
-
-
-def prompts_version(prompts_dir: Path = PROMPTS_DIR) -> str:
-    h = hashlib.sha256()
-    for path in sorted(p for p in prompts_dir.rglob("*") if p.is_file()):
-        rel = path.relative_to(prompts_dir)
-        if rel.parts[0] == "kev":
-            continue
-        h.update(str(rel).encode())
-        h.update(b"\0")
-        h.update(path.read_bytes())
-    return f"sha256:{h.hexdigest()}"

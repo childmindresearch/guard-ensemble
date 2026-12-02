@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import polars as pl
+from guard_ensemble_core.db import entities as S
 
-from guard_ensemble.db import entities as S
 from guard_ensemble.guards import shieldgemma
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages

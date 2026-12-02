@@ -4,6 +4,8 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
+from guard_ensemble_core.types import TIERS
+
 from guard_ensemble.domains.config import (
     DOMAIN_PROMPTS_DIR,
     ESCALATION_FLAGS,
@@ -12,7 +14,6 @@ from guard_ensemble.domains.config import (
     OUTPUT_SCHEMA_TXT,
     PRELUDE_TXT,
 )
-from guard_ensemble.domains.types import TIERS
 
 ## Prompts
 #

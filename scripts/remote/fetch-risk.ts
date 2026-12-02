@@ -74,7 +74,7 @@ const AssessmentSchema = z.object({
   mirror_source_last_modified: z.iso.datetime().nullish(),
   mirror_flags: z.record(z.string(), z.boolean().nullish()),
 
-  entry_tier: z.literal(["green", "yellow", "red"]),
+  entry_tier: z.any(),
   entry_reasons: z.array(z.string()),
   any_guard_flagged: z.boolean(),
   status: AssessmentStatusSchema,
@@ -104,10 +104,15 @@ const $api_end_time = performance.now();
 
 console.error(`Fetched data in ${$api_end_time - $api_start_time}ms`);
 
-const parsed = AssessmentsSchema.parse(body);
+const parsed = AssessmentsSchema.safeParse(body);
 
 const $parse_time = performance.now();
 
 console.error(`Parsed data in ${$parse_time - $api_end_time}ms`);
 
-console.log(JSON.stringify(parsed, null, 2));
+if (!parsed.success) {
+  console.log(parsed.error);
+  process.exit(1);
+}
+
+console.log(JSON.stringify(parsed.data, null, 2));
