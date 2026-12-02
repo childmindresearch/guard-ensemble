@@ -5,11 +5,11 @@ from typing import Protocol
 
 import polars as pl
 
+from guard_ensemble.db import entities as S
 from guard_ensemble.domains import model as domain
 from guard_ensemble.domains.prompts import domain_prompts
 from guard_ensemble.guards import model as guard
 from guard_ensemble.llm.catalog import Model
-from guard_ensemble.services.db import RunCtx
 from guard_ensemble.util import save_out_jsonl
 
 PROMPTS = domain_prompts()
@@ -81,7 +81,7 @@ def run_safe_out(
 
 
 def run_all(
-    df: pl.DataFrame, run_ctx: RunCtx, out_dir: Path | None = None
+    df: pl.DataFrame, run_ctx: S.RunCtx, out_dir: Path | None = None
 ) -> ModelResult:
     valid_df, invalid_df = guard.validate_df(df)
 

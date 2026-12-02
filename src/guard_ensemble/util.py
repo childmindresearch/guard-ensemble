@@ -1,5 +1,5 @@
 import types
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, Optional, Union, get_args, get_origin
 
@@ -11,6 +11,16 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 PACKAGE_DIR = Path(__file__).resolve().parents[2]
 
 OUT_DIR = PACKAGE_DIR / "out"
+
+
+## Data Helpers
+
+
+def iso_utc(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
 
 ## DataFrame Schemas
 

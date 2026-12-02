@@ -4,9 +4,9 @@ from pathlib import Path
 
 import polars as pl
 
-from guard_ensemble import dispatch
+from guard_ensemble import db, dispatch
+from guard_ensemble.db import entities as S
 from guard_ensemble.dispatch import ModelSuccess
-from guard_ensemble.services import db
 from guard_ensemble.sources import mirror
 
 logger = logging.getLogger(__name__)
@@ -18,19 +18,40 @@ def obj_keys(df: pl.DataFrame) -> list[str]:
     return df["_meta"].struct.field("key").to_list()
 
 
-def complete_run(ctx: db.RunCtx, counts: db.RunCounts) -> db.Run:
+def complete_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
     run_record = db.to_run(ctx, counts)
     db.put_run(run_record)
     logger.info("run %s completed: %s", ctx.run_id, counts)
     return run_record
 
 
-def run(*, out_dir: Path | None = None, rebuild: bool = False) -> db.Run:
+## Diff Sources
+
+
+def diff_sources(
+    manifest: mirror.Manifest, init_all: bool = False
+) -> S.SourceDiff[mirror.MirrorMetadata]:
+    sources = db.select_sources([meta.key for meta in manifest])
+    new: mirror.Manifest = []
+    changed: mirror.Manifest = []
+    retry: mirror.Manifest = []
+    for meta in manifest:
+        src = sources.get(meta.key)
+        if src is None:
+            new.append(meta)
+        elif src.etag != meta.etag:
+            changed.append(meta)
+        elif src.unresolved or init_all:
+            retry.append(meta)
+    return S.SourceDiff(len(manifest), sources, new, changed, retry)
+
+
+def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     ctx = db.create_run_ctx()
     logger.info("run %s started", ctx.run_id)
 
     manifest = mirror.pull_manifest()
-    diff = mirror.diff_sources(manifest, init_all=rebuild)
+    diff = diff_sources(manifest, init_all=rebuild)
     pending = diff.pending
     if not pending:
         return complete_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))

@@ -6,37 +6,28 @@ data "aws_iam_role" "devbox" {
 
 locals {
   account_root = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
-
-  pipeline_principals  = [local.account_root]
-  dashboard_principals = [local.account_root]
-
-  table_arns = [
-    aws_dynamodb_table.main.arn,
-    "${aws_dynamodb_table.main.arn}/index/*",
-  ]
+  table_arns   = [aws_dynamodb_table.main.arn, "${aws_dynamodb_table.main.arn}/index/*"]
 }
+
+# Pipeline Policy --------------------------------------------------------------
 
 data "aws_iam_policy_document" "pipeline_assume" {
   statement {
     actions = ["sts:AssumeRole"]
     principals {
-      type        = "AWS"
-      identifiers = local.pipeline_principals
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
     }
   }
-}
 
-data "aws_iam_policy_document" "dashboard_assume" {
   statement {
     actions = ["sts:AssumeRole"]
     principals {
       type        = "AWS"
-      identifiers = local.dashboard_principals
+      identifiers = [data.aws_iam_role.devbox.arn]
     }
   }
 }
-
-# Pipeline Policy
 
 data "aws_iam_policy_document" "pipeline" {
   statement {
@@ -78,14 +69,29 @@ resource "aws_iam_role" "pipeline" {
 }
 
 resource "aws_iam_role_policy" "pipeline" {
-  name   = "table-access"
+  name   = "guard-ensemble-table-access"
   role   = aws_iam_role.pipeline.id
   policy = data.aws_iam_policy_document.pipeline.json
 }
 
-# Dashboard Policy
+# Assessment API ---------------------------------------------------------------
 
-data "aws_iam_policy_document" "dashboard" {
+data "aws_iam_policy_document" "lambda_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "assessment_api" {
+  name               = local.api_name
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+}
+
+data "aws_iam_policy_document" "read_table" {
   statement {
     sid = "TableRead"
     actions = [
@@ -112,23 +118,48 @@ data "aws_iam_policy_document" "dashboard" {
   }
 }
 
+resource "aws_iam_role_policy" "assessment_api" {
+  name   = "guard-ensemble-table-read"
+  role   = aws_iam_role.assessment_api.id
+  policy = data.aws_iam_policy_document.read_table.json
+}
+
+resource "aws_iam_role_policy_attachment" "assessment_api_logs" {
+  role       = aws_iam_role.assessment_api.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+# Dashboard --------------------------------------------------------------------
+
+data "aws_iam_policy_document" "dashboard_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = [local.account_root]
+    }
+  }
+}
+
 resource "aws_iam_role" "dashboard" {
   name               = "${local.name_prefix}-dashboard"
   assume_role_policy = data.aws_iam_policy_document.dashboard_assume.json
 }
 
-resource "aws_iam_role_policy" "dashboard" {
-  name   = "table-access"
-  role   = aws_iam_role.dashboard.id
-  policy = data.aws_iam_policy_document.dashboard.json
+data "aws_iam_policy_document" "dashboard_invoke" {
+  statement {
+    actions   = ["lambda:InvokeFunction", "lambda:InvokeFunctionUrl"]
+    resources = [aws_lambda_function.assessment_api.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "lambda:FunctionUrlAuthType"
+      values   = ["AWS_IAM"]
+    }
+  }
 }
 
-#
-# NOTE: Devbox table access is temporary - remove for production deploys
-#
-
-resource "aws_iam_role_policy" "devbox_table_access" {
-  name   = "devbox-table-access"
-  role   = data.aws_iam_role.devbox.id
-  policy = data.aws_iam_policy_document.pipeline.json
+resource "aws_iam_role_policy" "dashboard_invoke" {
+  name   = "invoke-assessment-api"
+  role   = aws_iam_role.dashboard.id
+  policy = data.aws_iam_policy_document.dashboard_invoke.json
 }

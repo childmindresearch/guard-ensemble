@@ -10,3 +10,9 @@ build-api:
       --no-compile-bytecode
     cp -r src/assessment_api build/package/
     (cd build/package && zip -qr ../lambda.zip .)
+
+deploy-api: build-api
+    terraform -chdir=terraform/environments/dev apply
+
+fetch-risk:
+    @bun run ./scripts/remote/fetch-risk.ts

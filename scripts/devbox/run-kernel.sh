@@ -21,7 +21,19 @@ set -eou pipefail
 
 NAME=guard-kernel
 IMAGE=guard-ensemble
-RUNTIME_DIR=/tmp/svim-k
+SOCKET_DIR=/tmp/svim-k
+
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+creds="$runtime_dir/guard-ensemble-aws-credentials"
+
+(
+  umask 077
+  cat >"$creds" <<EOF
+[data]
+aws_access_key_id = $MIRROR_DATA_ACCESS_KEY_ID
+aws_secret_access_key = $MIRROR_DATA_SECRET_ACCESS_KEY
+EOF
+)
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
@@ -55,16 +67,20 @@ docker run \
   --user "$(id -u):$(id -g)" \
   --gpus all \
   --network host \
-  -e HOME=/tmp \
-  -e GUARD_ENSEMBLE_TABLE=guard-ensemble-dev-main \
-  -e GUARD_ENSEMBLE_VERSION="dev-alpha-0" \
-  -e MIRROR_DATA_ACCESS_KEY_ID \
-  -e MIRROR_DATA_SECRET_ACCESS_KEY \
-  -e MIRROR_DATA_BUCKET \
-  -e JUPYTER_RUNTIME_DIR=/run/kernel \
   -v /opt/dlami/nvme/models:/models \
   -v vllm-cache:/tmp/.cache/vllm \
-  -v "$RUNTIME_DIR":/run/kernel \
+  -v "$SOCKET_DIR":/run/kernel \
   -v "$PWD:/app" \
+  -v ~/.aws/config:/tmp/.aws/config:ro \
+  -v "$creds:/run/secrets/aws-credentials:ro" \
+  -e HOME=/tmp \
+  -e GUARD_ENSEMBLE_TABLE=guard-ensemble-dev-main \
+  -e GUARD_ENSEMBLE_VERSION=dev-alpha-0 \
+  -e MIRROR_DATA_BUCKET \
+  -e MIRROR_DATA_PROFILE=data \
+  -e JUPYTER_RUNTIME_DIR=/run/kernel \
+  -e AWS_CONFIG_FILE=/tmp/.aws/config \
+  -e AWS_PROFILE=pipeline \
+  -e AWS_SHARED_CREDENTIALS_FILE=/run/secrets/aws-credentials \
   "$IMAGE" \
   kernel "${kernel_args[@]}"

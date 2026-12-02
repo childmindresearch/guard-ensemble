@@ -1,0 +1,150 @@
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from guard_ensemble import util
+from guard_ensemble.db import config
+from guard_ensemble.domains.types import Tier
+
+## Models
+
+type ItemKind = Literal["run", "source"]
+
+type SourceStatus = Literal[
+    "assessed",
+    "failed",
+    "skipped_type",
+    "invalid",
+    "unlinked",
+    "superseded",
+    "deleted",
+]
+
+
+class Source(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    key: str
+    etag: str
+    last_modified: datetime
+    source: Literal["mirror", "chat-drop"] = "mirror"
+    mirror_entry_id: int = Field(alias="_mirror_entry_id")
+    mirror_user_id: int = Field(alias="_mirror_user_id")
+    status: SourceStatus
+    attempts: int = 1
+    run_id: str
+    processed_at: datetime
+    deleted_at: datetime | None = None
+
+    @property
+    def unresolved(self) -> bool:
+        return self.status == "failed"
+
+
+class RunCtx(BaseModel):
+    run_id: str = Field(default_factory=lambda: str(uuid4()))
+    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    pipeline_version: str
+    prompts_version: str
+    artifact_uri: str | None = None
+
+
+class RunCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    n_listed: int = 0
+    n_new: int = 0
+    n_changed: int = 0
+    n_deleted: int = 0
+    n_fetched: int = 0
+    n_invalid: int = 0
+    n_unlinked: int = 0
+    n_written: int = 0
+    n_failed: int = 0
+    n_superseded: int = 0
+    tier_counts: dict[str, int] = Field(default_factory=dict)
+    guard_failures: list[str] = Field(default_factory=list)
+    domain_failed: bool = False
+
+
+class Run(RunCtx, RunCounts):
+    model_config = ConfigDict(extra="forbid")
+
+    finished_at: datetime
+
+
+def assessment_pk(participant_code: str) -> str:
+    return f"{config.ASSESSMENT_PK_PREFIX}{participant_code}"
+
+
+def assessment_sk(entry_date: datetime, entry_id: int) -> str:
+    return f"{config.ASSESSMENT_SK_PREFIX}{util.iso_utc(entry_date)}#{entry_id}"
+
+
+type AssessmentStatus = Literal["complete", "partial", "superseded"]
+
+
+class Assessment(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_version: int = config.SCHEMA_VERSION
+
+    # Relation
+    participant_code: str
+
+    # Mirror
+    mirror_entry_id: int
+    mirror_user_id: int
+    mirror_research_id: int
+    mirror_entry_date: datetime
+    mirror_entry_type: str
+    mirror_key: str
+    mirror_pulled_at: datetime
+    mirror_source_etag: str
+    mirror_source_last_modified: datetime | None = None
+    mirror_flags: dict[str, bool | None]
+
+    # Summary
+    entry_tier: Tier
+    entry_reasons: list[str]
+    any_guard_flagged: bool
+    status: AssessmentStatus
+
+    # Run
+    run_id: str
+    assessed_at: datetime
+    pipeline_version: str
+    prompts_version: str
+
+    # Detail
+    guards: dict[str, dict[str, Any]]
+    domains: dict[str, dict[str, Any]]
+    domain_incomplete: bool
+    domain_errors: list[str]
+
+    @property
+    def pk(self) -> str:
+        return assessment_pk(self.participant_code)
+
+    @property
+    def sk(self) -> str:
+        return assessment_sk(self.mirror_entry_date, self.mirror_entry_id)
+
+
+## Types
+
+
+@dataclass(frozen=True)
+class SourceDiff[T]:
+    n_listed: int
+    sources: dict[str, Source]
+    new: list[T]
+    changed: list[T]
+    retry: list[T]
+
+    @property
+    def pending(self) -> list[T]:
+        return [*self.new, *self.changed, *self.retry]

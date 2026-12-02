@@ -1,6 +1,7 @@
 import os
 from datetime import UTC, datetime
 from enum import IntEnum
+from functools import cache
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NotRequired, TypedDict
 
 import boto3
@@ -29,6 +30,7 @@ def create_dynamodb() -> DynamoDBServiceResource:
     return boto3.resource("dynamodb", region_name="us-east-1")
 
 
+@cache
 def get_table(dynamodb: DynamoDBServiceResource | None = None) -> Table:
     if not TABLE_NAME:
         raise RuntimeError("GUARD_ENSEMBLE_TABLE environment variable is unset")
@@ -136,6 +138,7 @@ def assessments_by_tier(tier: Tier, table: Table | None = None) -> list[Assessme
                 Assessment.model_validate({**item, "entry_tier": entry_tier})
                 for item in items
                 if (entry_tier := Tier.__members__.get(item.get("entry_tier") or ""))
+                is not None
             ]
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 

@@ -1,10 +1,7 @@
 # ruff: noqa: UP045
 import json
 import logging
-import os
 import re
-import sys
-from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -12,29 +9,12 @@ import boto3
 import polars as pl
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from guard_ensemble import util
-from guard_ensemble.services import db
+from guard_ensemble import env, util
 
 logger = logging.getLogger()
 
 if TYPE_CHECKING:
     from types_boto3_s3.type_defs import ObjectTypeDef
-
-MSM_RESEARCH_ID = 5
-
-MIRROR_DATA_ACCESS_SECRET_ARN = os.getenv("MIRROR_DATA_ACCESS_SECRET_ARN")
-MIRROR_DATA_BUCKET = os.getenv("MIRROR_DATA_BUCKET")
-
-if not MIRROR_DATA_BUCKET:
-    logger.critical("Missing `MIRROR_DATA_BUCKET` environment variable")
-    sys.exit(1)
-
-DEBUG = False
-
-
-def config_debug(debug=False):
-    global DEBUG
-    DEBUG = debug
 
 
 class MirrorEntryResearch(BaseModel):
@@ -136,13 +116,7 @@ class MirrorRecord(BaseModel):
 
 
 def get_ro_access_secret():
-    access_key_id_env = os.getenv("MIRROR_DATA_ACCESS_KEY_ID")
-    secret_access_key_env = os.getenv("MIRROR_DATA_SECRET_ACCESS_KEY")
-
-    if access_key_id_env and secret_access_key_env:
-        return (access_key_id_env, secret_access_key_env)
-
-    if not MIRROR_DATA_ACCESS_SECRET_ARN:
+    if not env.MIRROR_DATA_ACCESS_SECRET_ARN:
         raise RuntimeError(
             "Failed to access Mirror data: MIRROR_DATA_ACCESS_SECRET_ARN "
             "environment variable is unset"
@@ -150,7 +124,7 @@ def get_ro_access_secret():
 
     secrets_client = boto3.client("secretsmanager")
     secret_resp = secrets_client.get_secret_value(
-        SecretId=MIRROR_DATA_ACCESS_SECRET_ARN
+        SecretId=env.MIRROR_DATA_ACCESS_SECRET_ARN
     )
     creds = json.loads(secret_resp["SecretString"])
     access_key_id = creds["msm-mirror-data-access-key"]
@@ -159,6 +133,9 @@ def get_ro_access_secret():
 
 
 def create_s3_client():
+    if env.MIRROR_DATA_PROFILE:
+        return boto3.Session(profile_name=env.MIRROR_DATA_PROFILE).client("s3")
+
     access_key_id, secret_access_key = get_ro_access_secret()
     return boto3.client(
         "s3",
@@ -198,13 +175,15 @@ def parse_manifest(objs: list[ObjectTypeDef]) -> list[MirrorMetadata]:
 
 
 def entry_in_study(entry: MirrorEntry):
-    return MSM_RESEARCH_ID in [r.research_id for r in entry.user.user_research or []]
+    return env.MIRROR_RESEARCH_ID in [
+        r.research_id for r in entry.user.user_research or []
+    ]
 
 
 def fetch_records(
     manifest: list[MirrorMetadata],
     *,
-    bucket: str = MIRROR_DATA_BUCKET,
+    bucket: str = env.MIRROR_DATA_BUCKET,
     curr_len: int = 0,
     limit: int | None = None,
 ) -> list[MirrorRecord]:
@@ -213,7 +192,7 @@ def fetch_records(
     records = []
     for meta in manifest:
         if meta.entry_type not in {"Written", "Guided"}:
-            if DEBUG:
+            if env.DEBUG:
                 print("x", end="", flush=True)
             continue
 
@@ -228,7 +207,7 @@ def fetch_records(
         try:
             entry = MirrorEntry(**data)
         except ValidationError as e:
-            if DEBUG:
+            if env.DEBUG:
                 print(f"Validation failed: {e.errors()}")
             continue
 
@@ -236,14 +215,14 @@ def fetch_records(
         has_text = data.get("entry_type") in {"Written", "Guided"}
 
         if in_study and has_text:
-            if DEBUG:
+            if env.DEBUG:
                 print(".", end="", flush=True)
             records.append(MirrorRecord(meta=meta, entry=entry))
 
             if limit and (curr_len + len(records)) >= limit:
                 break
         else:
-            if DEBUG:
+            if env.DEBUG:
                 print("x", end="", flush=True)
 
     return records
@@ -252,18 +231,13 @@ def fetch_records(
 def pull(
     *, limit: int | None = 500, since: datetime | None = None
 ) -> list[MirrorRecord]:
-    if not MIRROR_DATA_BUCKET:
-        raise ValueError(
-            "Failed to pull Mirror data: MIRROR_DATA_BUCKET environment "
-            "variable is unset"
-        )
     s3_client = create_s3_client()
 
     cont_token = None
     records = []
 
     while True:
-        kwargs = {"Bucket": MIRROR_DATA_BUCKET}
+        kwargs = {"Bucket": env.MIRROR_DATA_BUCKET}
         if cont_token:
             kwargs["ContinuationToken"] = cont_token
 
@@ -287,54 +261,21 @@ def pull(
         else:
             break
 
-    if DEBUG and len(records) > 0:
+    if env.DEBUG and len(records) > 0:
         print("pull complete")
 
     return records
 
 
 def pull_manifest(since: datetime | None = None) -> list[MirrorMetadata]:
-    assert MIRROR_DATA_BUCKET is not None
     s3 = create_s3_client()
     paginator = s3.get_paginator("list_objects_v2")
     return parse_manifest([
         obj
-        for page in paginator.paginate(Bucket=MIRROR_DATA_BUCKET)
+        for page in paginator.paginate(Bucket=env.MIRROR_DATA_BUCKET)
         for obj in page.get("Contents", [])
         if since is None or obj["LastModified"] > since
     ])
-
-
-## Diff Sources
-
-
-@dataclass(frozen=True)
-class SourceDiff:
-    n_listed: int
-    sources: dict[str, db.Source]
-    new: Manifest
-    changed: Manifest
-    retry: Manifest
-
-    @property
-    def pending(self) -> Manifest:
-        return [*self.new, *self.changed, *self.retry]
-
-
-def diff_sources(manifest: Manifest, init_all: bool = False) -> SourceDiff:
-    sources = db.select_sources([meta.key for meta in manifest])
-    new: Manifest = []
-    changed: Manifest = []
-    retry: Manifest = []
-    for meta in manifest:
-        src = sources.get(meta.key)
-        if src is None:
-            new.append(meta)
-        elif src.etag != meta.etag:
-            changed.append(meta)
-        elif src.unresolved or init_all:
-            retry.append(meta)
-    return SourceDiff(len(manifest), sources, new, changed, retry)
 
 
 ##

@@ -5,16 +5,17 @@ from typing import Literal, Protocol
 
 import polars as pl
 
+from guard_ensemble.db import entities as S
 from guard_ensemble.guards import shieldgemma
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
-from guard_ensemble.services.db import RunCtx
 from guard_ensemble.util import PACKAGE_DIR, save_out_jsonl
 
 type Outs = list[list[str]]
 
 OUT = PACKAGE_DIR / "out"
 
+GUARDS = ("llama_guard", "shieldgemma", "granite_guardian", "qwen_guard")
 
 ## Validation
 
@@ -101,7 +102,7 @@ def run_shieldgemma(df: pl.DataFrame, validate: bool = True):
 
     messages = create_messages(texts)
 
-    results: list[dict[str, str | bool | None]] = [{} for text in texts]
+    results: list[dict[str, str | bool | None]] = [{} for _ in texts]
 
     for key, policy in shieldgemma.POLICIES.items():
         outs = runner.chat(
@@ -280,7 +281,7 @@ def run_safe_out(
 
 
 def run_all(
-    df: pl.DataFrame, run_ctx: RunCtx, out_dir: Path | None = None
+    df: pl.DataFrame, run_ctx: S.RunCtx, out_dir: Path | None = None
 ) -> ModelResult:
     valid_df, invalid_df = validate_df(df)
 

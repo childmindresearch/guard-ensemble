@@ -12,11 +12,13 @@ raw_responses.jsonl
 out/
 logs/
 
-.clj-kondo
-.lsp/.cache
+.clj-kondo/
+.lsp/
 .nrepl-port
-.terraform
 
-api/build
+.terraform/
+
+api/build/
 api/requirements.txt
 .env*
+node_modules/

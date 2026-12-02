@@ -5,9 +5,8 @@ import polars as pl  # noqa: F401
 import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
 import guard_ensemble.guards.model as guards
-from guard_ensemble import dispatch, pipeline, util
+from guard_ensemble import db, dispatch, pipeline, util
 from guard_ensemble.llm import catalog, runner, worker
-from guard_ensemble.services import db
 from guard_ensemble.sources import mirror
 
 
@@ -52,6 +51,8 @@ guards.run_llama_guard(labelled_df.head(100), validate=False)
 ## Mirror ----------------------------------------------------------------------
 
 p_out = pipeline.run(rebuild=True)
+
+print(p_out.model_dump_json(indent=2))
 
 risk_as = db.risk_assessments()
 

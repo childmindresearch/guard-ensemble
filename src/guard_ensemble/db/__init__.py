@@ -10,168 +10,28 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
-from uuid import uuid4
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 import boto3
 import polars as pl
 from boto3.dynamodb.conditions import ConditionBase, Key
 from botocore.exceptions import ClientError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
+from guard_ensemble import env, util
+from guard_ensemble.db import config
+from guard_ensemble.db import entities as S
 from guard_ensemble.domains.config import PROMPTS_DIR
 from guard_ensemble.domains.types import Tier
+from guard_ensemble.guards import shieldgemma
+from guard_ensemble.guards.model import GUARDS
 
 if TYPE_CHECKING:
     from types_boto3_dynamodb.service_resource import DynamoDBServiceResource, Table
 
-    from guard_ensemble.sources.mirror import Manifest, SourceDiff
+    from guard_ensemble.sources.mirror import Manifest
 
 logger = logging.getLogger(__name__)
-
-TABLE_NAME = os.getenv("GUARD_ENSEMBLE_TABLE")
-
-SOURCE_PK_PREFIX = "MIRROR_OBJECT#"
-SOURCE_SK = "META"
-RUN_PK_PREFIX = "RUN#"
-RUN_SK_PREFIX = "STARTED_AT#"
-ASSESSMENT_PK_PREFIX = "PARTICIPANT#"
-ASSESSMENT_SK_PREFIX = "ENTRY#"
-
-ENTRY_GSI = "entry-gsi"
-
-SCHEMA_VERSION = 1
-DECIMAL_PLACES = 4
-
-BATCH_GET_MAX_KEYS = 100
-BATCH_GET_MAX_RETRIES = 6
-
-GUARDS = ("llama_guard", "shieldgemma", "granite_guardian", "qwen_guard")
-SHIELDGEMMA_POLICIES = (
-    "dangerous_content",
-    "harassment",
-    "hate_speech",
-    "sexually_explicit",
-)
-
-
-## Models
-
-type SourceStatus = Literal[
-    "assessed",
-    "failed",
-    "skipped_type",
-    "invalid",
-    "unlinked",
-    "superseded",
-    "deleted",
-]
-
-type AssessmentStatus = Literal["complete", "partial", "superseded"]
-
-type ItemKind = Literal[
-    "run", "source"
-]  # deliberately not "assessment": see kind-gsi note
-
-
-class Source(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    key: str
-    etag: str
-    last_modified: datetime
-    source: Literal["mirror", "chat-drop"] = "mirror"
-    mirror_entry_id: int = Field(alias="_mirror_entry_id")
-    mirror_user_id: int = Field(alias="_mirror_user_id")
-    status: SourceStatus
-    attempts: int = 1
-    run_id: str
-    processed_at: datetime
-    deleted_at: datetime | None = None
-
-    @property
-    def unresolved(self) -> bool:
-        return self.status == "failed"
-
-
-class RunCtx(BaseModel):
-    run_id: str = Field(default_factory=lambda: str(uuid4()))
-    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    pipeline_version: str
-    prompts_version: str
-    artifact_uri: str | None = None
-
-
-class RunCounts(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    n_listed: int = 0
-    n_new: int = 0
-    n_changed: int = 0
-    n_deleted: int = 0
-    n_fetched: int = 0
-    n_invalid: int = 0
-    n_unlinked: int = 0
-    n_written: int = 0
-    n_failed: int = 0
-    n_superseded: int = 0
-    tier_counts: dict[str, int] = Field(default_factory=dict)
-    guard_failures: list[str] = Field(default_factory=list)
-    domain_failed: bool = False
-
-
-class Run(RunCtx, RunCounts):
-    model_config = ConfigDict(extra="forbid")
-
-    finished_at: datetime
-
-
-class Assessment(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    schema_version: int = SCHEMA_VERSION
-
-    # Relation
-    participant_code: str
-
-    # Mirror
-    mirror_entry_id: int
-    mirror_user_id: int
-    mirror_research_id: int
-    mirror_entry_date: datetime
-    mirror_entry_type: str
-    mirror_key: str
-    mirror_pulled_at: datetime
-    mirror_source_etag: str
-    mirror_source_last_modified: datetime | None = None
-    mirror_flags: dict[str, bool | None]
-
-    # Summary
-    entry_tier: Tier
-    entry_reasons: list[str]
-    any_guard_flagged: bool
-    status: AssessmentStatus
-
-    # Run
-    run_id: str
-    assessed_at: datetime
-    pipeline_version: str
-    prompts_version: str
-
-    # Detail
-    guards: dict[str, dict[str, Any]]
-    domains: dict[str, dict[str, Any]]
-    domain_incomplete: bool
-    domain_errors: list[str]
-
-    @property
-    def pk(self) -> str:
-        return assessment_pk(self.participant_code)
-
-    @property
-    def sk(self) -> str:
-        return assessment_sk(self.mirror_entry_date, self.mirror_entry_id)
-
 
 ## Client
 
@@ -181,41 +41,27 @@ def create_dynamodb() -> DynamoDBServiceResource:
 
 
 def get_table(dynamodb: DynamoDBServiceResource | None = None) -> Table:
-    if not TABLE_NAME:
+    if not env.TABLE_NAME:
         raise RuntimeError("GUARD_ENSEMBLE_TABLE environment variable is unset")
-    return (dynamodb or create_dynamodb()).Table(TABLE_NAME)
+    return (dynamodb or create_dynamodb()).Table(env.TABLE_NAME)
 
 
 ## Keys
 
 
-def iso_utc(dt: datetime) -> str:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def source_pk(key: str) -> str:
-    return f"{SOURCE_PK_PREFIX}{key}"
+    return f"{config.SOURCE_PK_PREFIX}{key}"
 
 
 def source_key(key: str) -> dict[str, str]:
-    return {"pk": source_pk(key), "sk": SOURCE_SK}
+    return {"pk": source_pk(key), "sk": config.SOURCE_SK}
 
 
 def run_key(run_id: str, started_at: datetime) -> dict[str, str]:
     return {
-        "pk": f"{RUN_PK_PREFIX}{run_id}",
-        "sk": f"{RUN_SK_PREFIX}{iso_utc(started_at)}",
+        "pk": f"{config.RUN_PK_PREFIX}{run_id}",
+        "sk": f"{config.RUN_SK_PREFIX}{util.iso_utc(started_at)}",
     }
-
-
-def assessment_pk(participant_code: str) -> str:
-    return f"{ASSESSMENT_PK_PREFIX}{participant_code}"
-
-
-def assessment_sk(entry_date: datetime, entry_id: int) -> str:
-    return f"{ASSESSMENT_SK_PREFIX}{iso_utc(entry_date)}#{entry_id}"
 
 
 def _chunks[T](xs: list[T], n: int):
@@ -233,11 +79,11 @@ def _to_dynamo(value: Any) -> Any:
         case Enum():
             return value.name
         case datetime():
-            return iso_utc(value)
+            return util.iso_utc(value)
         case float():
             if math.isnan(value) or math.isinf(value):
                 return None
-            return Decimal(str(round(value, DECIMAL_PLACES)))
+            return Decimal(str(round(value, config.DECIMAL_PLACES)))
         case dict():
             return {
                 k: v
@@ -261,30 +107,30 @@ def to_item(model: BaseModel, key: Mapping[str, str], **extra: Any) -> dict[str,
 def select_sources(
     keys: list[str],
     table: Table | None = None,
-) -> dict[str, Source]:
+) -> dict[str, S.Source]:
     table = table or get_table()
     client = table.meta.client
 
     unique_keys = list(dict.fromkeys(keys))  # dedupe, keep order
-    found: dict[str, Source] = {}
+    found: dict[str, S.Source] = {}
 
-    for chunk in _chunks(unique_keys, BATCH_GET_MAX_KEYS):
+    for chunk in _chunks(unique_keys, config.BATCH_GET_MAX_KEYS):
         request: dict = {table.name: {"Keys": [source_key(k) for k in chunk]}}
         attempt = 0
         while request:
             resp = client.batch_get_item(RequestItems=request)
             for item in resp.get("Responses", {}).get(table.name, []):
-                src = Source.model_validate(item)
+                src = S.Source.model_validate(item)
                 found[src.key] = src
 
             request = resp.get("UnprocessedKeys") or {}
             if request:
                 attempt += 1
-                if attempt > BATCH_GET_MAX_RETRIES:
+                if attempt > config.BATCH_GET_MAX_RETRIES:
                     n = len(request[table.name]["Keys"])
                     raise RuntimeError(
                         f"select_sources: {n} keys still unprocessed after "
-                        f"{BATCH_GET_MAX_RETRIES} retries"
+                        f"{config.BATCH_GET_MAX_RETRIES} retries"
                     )
                 delay = min(2**attempt, 20) * random.uniform(0.5, 1.0)
                 logger.warning(
@@ -306,9 +152,9 @@ def select_sources(
 
 def put_sources(
     manifest: Manifest,
-    status: SourceStatus | Mapping[str, SourceStatus],
-    run_ctx: RunCtx,
-    existing: Mapping[str, Source] | None = None,
+    status: S.SourceStatus | Mapping[str, S.SourceStatus],
+    run_ctx: S.RunCtx,
+    existing: Mapping[str, S.Source] | None = None,
     table: Table | None = None,
     overwrite: bool = False,
 ) -> int:
@@ -323,7 +169,7 @@ def put_sources(
     for meta in manifest:
         prev = existing.get(meta.key)
         retry = prev is not None and prev.etag == meta.etag and prev.unresolved
-        src = Source(
+        src = S.Source(
             key=meta.key,
             etag=meta.etag,
             last_modified=meta.last_modified,
@@ -361,23 +207,23 @@ def put_sources(
 ## Write Run Item
 
 
-def create_run_ctx(artifact_uri: str | None = None) -> RunCtx:
-    return RunCtx(
+def create_run_ctx(artifact_uri: str | None = None) -> S.RunCtx:
+    return S.RunCtx(
         pipeline_version="dev-alpha-0",
         prompts_version=prompts_version(),
         artifact_uri=artifact_uri,
     )
 
 
-def to_run(run_ctx: RunCtx, counts: RunCounts) -> Run:
-    return Run.model_validate({
+def to_run(run_ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
+    return S.Run.model_validate({
         **run_ctx.model_dump(),
         "finished_at": datetime.now(UTC),
         **counts.model_dump(),
     })
 
 
-def tier_counts(assessments: list[Assessment]) -> dict[str, int]:
+def tier_counts(assessments: list[S.Assessment]) -> dict[str, int]:
     counts = {t.name: 0 for t in Tier}
     for a in assessments:
         counts[a.entry_tier.name] += 1
@@ -404,8 +250,8 @@ def source_statuses(
     fetched_keys: set[str],
     invalid_keys: set[str],
     unlinked_keys: set[str],
-) -> dict[str, SourceStatus]:
-    out: dict[str, SourceStatus] = {}
+) -> dict[str, S.SourceStatus]:
+    out: dict[str, S.SourceStatus] = {}
     for meta in pending:
         k = meta.key
         if k not in fetched_keys:
@@ -420,19 +266,19 @@ def source_statuses(
 
 
 def run_counts(
-    diff: SourceDiff,
+    diff: S.SourceDiff,
     *,
     n_fetched: int,
     n_invalid: int,
     combined_df: pl.DataFrame | None = None,
-    assessments: list[Assessment] | None = None,
+    assessments: list[S.Assessment] | None = None,
     unlinked_keys: list[str] | None = None,
     n_written: int = 0,
     n_superseded: int = 0,
     n_failed: int = 0,
-) -> RunCounts:
+) -> S.RunCounts:
     assessments = assessments or []
-    counts = RunCounts(
+    counts = S.RunCounts(
         n_listed=diff.n_listed,
         n_new=len(diff.new),
         n_changed=len(diff.changed),
@@ -450,12 +296,12 @@ def run_counts(
     return counts
 
 
-def put_run(run: Run, table: Table | None = None) -> None:
+def put_run(run: S.Run, table: Table | None = None) -> None:
     table = table or get_table()
     table.put_item(
         Item=to_item(run, run_key(run.run_id, run.started_at), item_kind="run")
     )
-    logger.info("put_run: %s written (%s)", run.run_id, iso_utc(run.started_at))
+    logger.info("put_run: %s written (%s)", run.run_id, util.iso_utc(run.started_at))
 
 
 ## Map Dispatch Output -> Assessments
@@ -479,7 +325,7 @@ def _guard_detail(row: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         }
     g["llama_guard"]["categories"] = row.get("llama_guard_unsafe_categories") or []
     g["shieldgemma"]["policies"] = {
-        p: row.get(f"shieldgemma_{p}_flagged") for p in SHIELDGEMMA_POLICIES
+        p: row.get(f"shieldgemma_{p}_flagged") for p in shieldgemma.POLICIES
     }
     g["shieldgemma"]["flagged"] = any(g["shieldgemma"]["policies"].values()) or None
     g["qwen_guard"]["label"] = row.get("qwen_guard_label")
@@ -506,8 +352,8 @@ def _domain_detail(row: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def to_assessment(
-    row: Mapping[str, Any], run_ctx: RunCtx, research_id: int
-) -> Assessment | None:
+    row: Mapping[str, Any], run_ctx: S.RunCtx, research_id: int
+) -> S.Assessment | None:
     if not row.get("domain_success") or row.get("entry_tier") is None:
         return None
     code = participant_code(row, research_id)
@@ -519,7 +365,7 @@ def to_assessment(
     guard_ok = all(g["success"] for g in guards.values())
     errors = [e for e in (row.get("custom_prompt_errors") or "").split(";") if e]
 
-    return Assessment(
+    return S.Assessment(
         participant_code=code,
         mirror_entry_id=meta["entry_id"],
         mirror_user_id=meta["user_id"],
@@ -550,14 +396,12 @@ def to_assessment(
 
 
 def to_assessments(
-    combined_df: pl.DataFrame, run_ctx: RunCtx
-) -> tuple[list[Assessment], list[str]]:
-    from guard_ensemble.sources.mirror import MSM_RESEARCH_ID
-
-    assessments: list[Assessment] = []
+    combined_df: pl.DataFrame, run_ctx: S.RunCtx
+) -> tuple[list[S.Assessment], list[str]]:
+    assessments: list[S.Assessment] = []
     unlinked: list[str] = []
     for row in combined_df.iter_rows(named=True):
-        a = to_assessment(row, run_ctx, MSM_RESEARCH_ID)
+        a = to_assessment(row, run_ctx, env.MIRROR_RESEARCH_ID)
         if a is not None:
             assessments.append(a)
         elif row.get("entry_tier") is not None:
@@ -568,7 +412,7 @@ def to_assessments(
 ## Write Assessment Items
 
 
-def put_assessments(records: list[Assessment], table: Table | None = None) -> int:
+def put_assessments(records: list[S.Assessment], table: Table | None = None) -> int:
     table = table or get_table()
     n = 0
     for a in records:
@@ -578,7 +422,7 @@ def put_assessments(records: list[Assessment], table: Table | None = None) -> in
                 ConditionExpression=(
                     "attribute_not_exists(assessed_at) OR assessed_at <= :assessed_at"
                 ),
-                ExpressionAttributeValues={":assessed_at": iso_utc(a.assessed_at)},
+                ExpressionAttributeValues={":assessed_at": util.iso_utc(a.assessed_at)},
             )
             n += 1
         except ClientError as exc:
@@ -598,7 +442,7 @@ class TierQuery(TypedDict):
     ExclusiveStartKey: NotRequired[dict[str, Any]]
 
 
-def assessments_by_tier(tier: Tier, table: Table | None = None) -> list[Assessment]:
+def assessments_by_tier(tier: Tier, table: Table | None = None) -> list[S.Assessment]:
     entry_tier = tier.name
     table = table or get_table()
     items: list[dict[str, Any]] = []
@@ -612,14 +456,14 @@ def assessments_by_tier(tier: Tier, table: Table | None = None) -> list[Assessme
         items.extend(page["Items"])
         if "LastEvaluatedKey" not in page:
             return [
-                Assessment.model_validate({**item, "entry_tier": entry_tier})
+                S.Assessment.model_validate({**item, "entry_tier": entry_tier})
                 for item in items
                 if (entry_tier := Tier.__members__.get(item.get("entry_tier") or ""))
             ]
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
-def risk_assessments(table: Table | None = None) -> list[Assessment]:
+def risk_assessments(table: Table | None = None) -> list[S.Assessment]:
     table = table or get_table()
     red_as = assessments_by_tier(Tier.red, table)
     yellow_as = assessments_by_tier(Tier.yellow, table)
