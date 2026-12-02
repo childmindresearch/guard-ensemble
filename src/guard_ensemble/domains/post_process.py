@@ -1,10 +1,10 @@
 from typing import Any, TypedDict
 
 import polars as pl
+from guard_ensemble_core.types import DomainResult, Tier
 
 from guard_ensemble.domains import tiers
 from guard_ensemble.domains.config import RED_RAISE
-from guard_ensemble.domains.types import DomainResult, Tier
 
 
 def parse_tier(k: str | None) -> Tier | None:

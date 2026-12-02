@@ -4,10 +4,11 @@ from pathlib import Path
 from typing import Literal
 
 import polars as pl
+from guard_ensemble_core.db import client, queries
+from guard_ensemble_core.db import entities as S
 from toolz import groupby
 
-from guard_ensemble import db, dispatch
-from guard_ensemble.db import entities as S
+from guard_ensemble import db, dispatch, env
 from guard_ensemble.dispatch import ModelSuccess
 from guard_ensemble.sources import mirror
 
@@ -48,7 +49,8 @@ def classify(
 def diff_sources(
     manifest: mirror.Manifest, init_all: bool = False
 ) -> S.SourceDiff[mirror.MirrorMetadata]:
-    sources = db.select_sources([m.key for m in manifest])
+    table = client.get_table(env.TABLE_NAME)
+    sources = queries.select_sources([m.key for m in manifest], table)
     by = groupby(lambda m: classify(sources.get(m.key), m, init_all), manifest)
     return S.SourceDiff(
         len(manifest),

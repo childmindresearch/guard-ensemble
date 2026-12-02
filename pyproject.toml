@@ -9,6 +9,7 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+  "guard-ensemble-core",
   "boto3>=1.44.3",
   "boto3[crt]>=1.44.3",
   "polars>=2.1.0",
@@ -27,10 +28,20 @@ requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["huggingface-hub>=2.4.0", "types-boto3[dynamodb,s3,secretsmanager]>=1.44.3"]
+dev = ["types-boto3[dynamodb,s3,secretsmanager]>=1.44.3"]
 # Keep `uv lock|sync` working in non-Linux environments
 gpu = ["vllm>=0.11; sys_platform == 'linux'", "fastokens; sys_platform == 'linux'"]
 kernel = ["ipykernel>=6.29"]
+
+[tool.uv.sources]
+guard-ensemble-core = { workspace = true }
+assessment-api = { workspace = true }
+
+[tool.uv.workspace]
+members = ["core", "api"]
+
+[tool.ty.project-manager]
+project = "uv"
 
 [tool.ruff.format]
 preview = true

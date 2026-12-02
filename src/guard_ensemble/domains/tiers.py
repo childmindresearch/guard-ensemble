@@ -1,8 +1,9 @@
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 
+from guard_ensemble_core.types import Tier
+
 from guard_ensemble.domains.config import ESCALATION_FLAGS, MINIMUM_FLAGS
-from guard_ensemble.domains.types import Tier
 
 # Highest Tier
 

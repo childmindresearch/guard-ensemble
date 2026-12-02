@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import Protocol
 
 import polars as pl
+from guard_ensemble_core.db import entities as S
 
-from guard_ensemble.db import entities as S
 from guard_ensemble.domains import model as domain
 from guard_ensemble.domains.prompts import domain_prompts
 from guard_ensemble.guards import model as guard

@@ -2,48 +2,33 @@ import hashlib
 import logging
 import math
 import os
-import random
 import subprocess
-import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any
 
-import boto3
 import polars as pl
-from boto3.dynamodb.conditions import ConditionBase, Key
 from botocore.exceptions import ClientError
+from guard_ensemble_core import util
+from guard_ensemble_core.db import client, config
+from guard_ensemble_core.db import entities as S
+from guard_ensemble_core.types import Tier
 from pydantic import BaseModel
 
-from guard_ensemble import env, util
-from guard_ensemble.db import config
-from guard_ensemble.db import entities as S
+from guard_ensemble import env
 from guard_ensemble.domains.config import PROMPTS_DIR
-from guard_ensemble.domains.types import Tier
 from guard_ensemble.guards import shieldgemma
 from guard_ensemble.llm.catalog import GUARD_KEYS
 
 if TYPE_CHECKING:
-    from types_boto3_dynamodb.service_resource import DynamoDBServiceResource, Table
+    from types_boto3_dynamodb.service_resource import Table
 
     from guard_ensemble.sources.mirror import Manifest
 
 logger = logging.getLogger(__name__)
-
-## Client
-
-
-def create_dynamodb() -> DynamoDBServiceResource:
-    return boto3.resource("dynamodb", region_name="us-east-1")
-
-
-def get_table(dynamodb: DynamoDBServiceResource | None = None) -> Table:
-    if not env.TABLE_NAME:
-        raise RuntimeError("GUARD_ENSEMBLE_TABLE environment variable is unset")
-    return (dynamodb or create_dynamodb()).Table(env.TABLE_NAME)
 
 
 ## Keys
@@ -101,52 +86,6 @@ def to_item(model: BaseModel, key: Mapping[str, str], **extra: Any) -> dict[str,
     return {**key, **_to_dynamo(body), **extra}
 
 
-## Read Source Items
-
-
-def select_sources(
-    keys: list[str],
-    table: Table | None = None,
-) -> dict[str, S.Source]:
-    table = table or get_table()
-    client = table.meta.client
-
-    unique_keys = list(dict.fromkeys(keys))  # dedupe, keep order
-    found: dict[str, S.Source] = {}
-
-    for chunk in _chunks(unique_keys, config.BATCH_GET_MAX_KEYS):
-        request: dict = {table.name: {"Keys": [source_key(k) for k in chunk]}}
-        attempt = 0
-        while request:
-            resp = client.batch_get_item(RequestItems=request)
-            for item in resp.get("Responses", {}).get(table.name, []):
-                src = S.Source.model_validate(item)
-                found[src.key] = src
-
-            request = resp.get("UnprocessedKeys") or {}
-            if request:
-                attempt += 1
-                if attempt > config.BATCH_GET_MAX_RETRIES:
-                    n = len(request[table.name]["Keys"])
-                    raise RuntimeError(
-                        f"select_sources: {n} keys still unprocessed after "
-                        f"{config.BATCH_GET_MAX_RETRIES} retries"
-                    )
-                delay = min(2**attempt, 20) * random.uniform(0.5, 1.0)
-                logger.warning(
-                    "select_sources: %d unprocessed keys, retry %d in %.1fs",
-                    len(request[table.name]["Keys"]),
-                    attempt,
-                    delay,
-                )
-                time.sleep(delay)
-
-    logger.info(
-        "select_sources: %d keys requested, %d found", len(unique_keys), len(found)
-    )
-    return found
-
-
 ## Write Source Items
 
 
@@ -158,7 +97,7 @@ def put_sources(
     table: Table | None = None,
     overwrite: bool = False,
 ) -> int:
-    table = table or get_table()
+    table = table or client.get_table(env.TABLE_NAME)
     existing = existing or {}
     now = datetime.now(UTC)
     statuses = (
@@ -297,7 +236,7 @@ def run_counts(
 
 
 def put_run(run: S.Run, table: Table | None = None) -> None:
-    table = table or get_table()
+    table = table or client.get_table(env.TABLE_NAME)
     table.put_item(
         Item=to_item(run, run_key(run.run_id, run.started_at), item_kind="run")
     )
@@ -413,7 +352,7 @@ def to_assessments(
 
 
 def put_assessments(records: list[S.Assessment], table: Table | None = None) -> int:
-    table = table or get_table()
+    table = table or client.get_table(env.TABLE_NAME)
     n = 0
     for a in records:
         try:
@@ -434,40 +373,6 @@ def put_assessments(records: list[S.Assessment], table: Table | None = None) -> 
             )
     logger.info("put_assessments: %d/%d written", n, len(records))
     return n
-
-
-class TierQuery(TypedDict):
-    IndexName: str
-    KeyConditionExpression: ConditionBase
-    ExclusiveStartKey: NotRequired[dict[str, Any]]
-
-
-def assessments_by_tier(tier: Tier, table: Table | None = None) -> list[S.Assessment]:
-    entry_tier = tier.name
-    table = table or get_table()
-    items: list[dict[str, Any]] = []
-
-    kwargs: TierQuery = {
-        "IndexName": "tier-gsi",
-        "KeyConditionExpression": Key("entry_tier").eq(entry_tier),
-    }
-    while True:
-        page = table.query(**kwargs)
-        items.extend(page["Items"])
-        if "LastEvaluatedKey" not in page:
-            return [
-                S.Assessment.model_validate({**item, "entry_tier": entry_tier})
-                for item in items
-                if (entry_tier := Tier.__members__.get(item.get("entry_tier") or ""))
-            ]
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-
-
-def risk_assessments(table: Table | None = None) -> list[S.Assessment]:
-    table = table or get_table()
-    red_as = assessments_by_tier(Tier.red, table)
-    yellow_as = assessments_by_tier(Tier.yellow, table)
-    return red_as + yellow_as
 
 
 ## Supersede Assessments (TBD)
