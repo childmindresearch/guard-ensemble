@@ -15,8 +15,6 @@ type Outs = list[list[str]]
 
 OUT = PACKAGE_DIR / "out"
 
-GUARDS = ("llama_guard", "shieldgemma", "granite_guardian", "qwen_guard")
-
 ## Validation
 
 

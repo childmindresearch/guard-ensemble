@@ -1,12 +1,19 @@
 from typing import Any, Literal, TypedDict, get_args
 
-Model = Literal[
+Guard = Literal[
     "llama_guard",
     "shieldgemma",
     "granite_guardian",
     "qwen_guard",
-    "qwen3_4b_2507",
 ]
+
+Domain = Literal["qwen3_4b_2507"]
+
+Model = Guard | Domain
+
+GUARD_KEYS: frozenset[Guard] = frozenset(get_args(Guard))
+
+MODEL_KEYS: frozenset[Model] = frozenset(get_args(Model))
 
 
 class ModelConfig(TypedDict):
@@ -59,6 +66,3 @@ def model_config(model: Model) -> ModelConfig:
                     "max_num_seqs": 512,
                 },
             }
-
-
-MODEL_KEYS: frozenset[Model] = frozenset(get_args(Model))

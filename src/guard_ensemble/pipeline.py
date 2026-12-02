@@ -1,8 +1,10 @@
 import logging
 import sys
 from pathlib import Path
+from typing import Literal
 
 import polars as pl
+from toolz import groupby
 
 from guard_ensemble import db, dispatch
 from guard_ensemble.db import entities as S
@@ -18,7 +20,7 @@ def obj_keys(df: pl.DataFrame) -> list[str]:
     return df["_meta"].struct.field("key").to_list()
 
 
-def complete_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
+def end_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
     run_record = db.to_run(ctx, counts)
     db.put_run(run_record)
     logger.info("run %s completed: %s", ctx.run_id, counts)
@@ -28,22 +30,33 @@ def complete_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
 ## Diff Sources
 
 
+Status = Literal["new", "changed", "retry", "ok"]
+
+
+def classify(
+    src: S.Source | None, meta: mirror.MirrorMetadata, init_all: bool
+) -> Status:
+    if src is None:
+        return "new"
+    if src.etag != meta.etag:
+        return "changed"
+    if src.unresolved or init_all:
+        return "retry"
+    return "ok"
+
+
 def diff_sources(
     manifest: mirror.Manifest, init_all: bool = False
 ) -> S.SourceDiff[mirror.MirrorMetadata]:
-    sources = db.select_sources([meta.key for meta in manifest])
-    new: mirror.Manifest = []
-    changed: mirror.Manifest = []
-    retry: mirror.Manifest = []
-    for meta in manifest:
-        src = sources.get(meta.key)
-        if src is None:
-            new.append(meta)
-        elif src.etag != meta.etag:
-            changed.append(meta)
-        elif src.unresolved or init_all:
-            retry.append(meta)
-    return S.SourceDiff(len(manifest), sources, new, changed, retry)
+    sources = db.select_sources([m.key for m in manifest])
+    by = groupby(lambda m: classify(sources.get(m.key), m, init_all), manifest)
+    return S.SourceDiff(
+        len(manifest),
+        sources,
+        by.get("new", []),
+        by.get("changed", []),
+        by.get("retry", []),
+    )
 
 
 def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
@@ -54,7 +67,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     diff = diff_sources(manifest, init_all=rebuild)
     pending = diff.pending
     if not pending:
-        return complete_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))
+        return end_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))
 
     records = mirror.fetch_records(pending)
     fetched_keys = {r.meta.key for r in records}
@@ -71,7 +84,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
             unlinked_keys=set(),
         )
         db.put_sources(pending, statuses, ctx, existing=diff.sources, overwrite=rebuild)
-        return complete_run(
+        return end_run(
             ctx,
             db.run_counts(diff, n_fetched=len(records), n_invalid=len(invalid_keys)),
         )
@@ -83,7 +96,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     if db.domain_failed(result.tagged_df):
         n_failed = len(records) - n_invalid
         db.put_sources(pending, "failed", ctx, existing=diff.sources, overwrite=rebuild)
-        complete_run(
+        end_run(
             ctx,
             db.run_counts(
                 diff,
@@ -112,7 +125,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     )
     db.put_sources(pending, statuses, ctx, existing=diff.sources, overwrite=rebuild)
 
-    return complete_run(
+    return end_run(
         ctx,
         db.run_counts(
             diff,

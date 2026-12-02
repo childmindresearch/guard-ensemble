@@ -24,7 +24,7 @@ from guard_ensemble.db import entities as S
 from guard_ensemble.domains.config import PROMPTS_DIR
 from guard_ensemble.domains.types import Tier
 from guard_ensemble.guards import shieldgemma
-from guard_ensemble.guards.model import GUARDS
+from guard_ensemble.llm.catalog import GUARD_KEYS
 
 if TYPE_CHECKING:
     from types_boto3_dynamodb.service_resource import DynamoDBServiceResource, Table
@@ -233,7 +233,7 @@ def tier_counts(assessments: list[S.Assessment]) -> dict[str, int]:
 def guard_failures(combined_df: pl.DataFrame) -> list[str]:
     return [
         g
-        for g in GUARDS
+        for g in GUARD_KEYS
         if f"{g}_success" in combined_df.columns
         and not combined_df[f"{g}_success"].fill_null(False).all()
     ]
@@ -318,7 +318,7 @@ def participant_code(row: Mapping[str, Any], research_id: int) -> str | None:
 
 def _guard_detail(row: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     g: dict[str, dict[str, Any]] = {}
-    for guard in GUARDS:
+    for guard in GUARD_KEYS:
         g[guard] = {
             "success": bool(row.get(f"{guard}_success", False)),
             "flagged": row.get(f"{guard}_flagged"),
