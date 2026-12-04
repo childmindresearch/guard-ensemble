@@ -124,6 +124,8 @@ resource "aws_batch_job_definition" "guard_ensemble" {
     environment = [
       { name = "AWS_REGION", value = "us-east-1" },
       { name = "AWS_DEFAULT_REGION", value = "us-east-1" },
+      { name = "GUARD_ENSEMBLE_WORKER_LOG", value = "stderr" },
+      { name = "PYTHONUNBUFFERED", value = "1" },
       { name = "MODEL_CACHE_BUCKET", value = var.model_cache_bucket_name },
       { name = "GUARD_ENSEMBLE_TABLE", value = var.main_table_name },
       { name = "MIRROR_DATA_BUCKET", value = var.mirror_data_bucket_name },

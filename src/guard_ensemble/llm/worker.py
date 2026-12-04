@@ -41,6 +41,10 @@ def serve(model: Model) -> None:
 
     send({"ok": True, "ready": True})
 
+    # The runner sets TQDM_DISABLE when streaming our stderr to a line-oriented
+    # log driver, where a \r-driven progress bar collapses into one huge line.
+    use_tqdm = not os.environ.get("TQDM_DISABLE")
+
     for line in sys.stdin:
         try:
             req = json.loads(line)
@@ -51,11 +55,11 @@ def serve(model: Model) -> None:
                 outs = llm.chat(
                     req["inputs"],
                     params,
-                    use_tqdm=True,  # progress bar goes to the log
+                    use_tqdm=use_tqdm,  # progress bar goes to the log
                     chat_template_kwargs=req.get("chat_template_kwargs"),
                 )
             elif req["mode"] == "generate":
-                outs = llm.generate(req["inputs"], params, use_tqdm=True)
+                outs = llm.generate(req["inputs"], params, use_tqdm=use_tqdm)
             else:
                 raise ValueError(f"unknown mode {req['mode']!r}")
             with_lp = req["sampling"].get("logprobs") is not None

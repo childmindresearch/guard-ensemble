@@ -13,7 +13,11 @@ frees all of its GPU memory.
 
 Keyword args are passed straight to vllm.SamplingParams.
 Worker output (vLLM logs, tracebacks, progress bar) goes to
-scratch/logs/<model>.log -- `tail -f` it to tell "slow" from "stuck".
+logs/<model>.log -- `tail -f` it to tell "slow" from "stuck".
+Set GUARD_ENSEMBLE_WORKER_LOG=stderr to stream it to this process's stderr
+instead (for Batch, where the container's stderr is the CloudWatch stream);
+the progress bar is disabled in that mode since it does not survive a
+line-oriented log driver.
 
 With `logprobs=k`, each completion is {"text": ..., "logprobs": [{token: lp}, ...]}
 instead of a plain string, e.g. P(Yes) for ShieldGemma:
@@ -52,6 +56,8 @@ from guard_ensemble.util import PACKAGE_DIR
 
 LOG_DIR = PACKAGE_DIR / "logs"
 PIDFILE = Path("/tmp/guard-ensemble-worker.pid")
+# "file" (default): logs/<model>.log; "stderr": inherit this process's stderr.
+WORKER_LOG = os.environ.get("GUARD_ENSEMBLE_WORKER_LOG", "file")
 
 # globals().get(...) so importlib.reload(runner) keeps the running worker.
 _proc: subprocess.Popen | None = globals().get("_proc")
@@ -78,13 +84,19 @@ def load(model: Model) -> None:
     stop()
     _kill_stale()
 
-    LOG_DIR.mkdir(exist_ok=True)
-    _log = open(LOG_DIR / f"{model}.log", "w")  # noqa: SIM115
+    env = os.environ.copy()
+    if WORKER_LOG == "stderr":
+        _log = None
+        env["TQDM_DISABLE"] = "1"
+    else:
+        LOG_DIR.mkdir(exist_ok=True)
+        _log = open(LOG_DIR / f"{model}.log", "w")  # noqa: SIM115
     _proc = subprocess.Popen(
         [sys.executable, "-m", "guard_ensemble.llm.worker", model],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=_log,
+        env=env,
         text=True,
         start_new_session=True,
     )
@@ -224,7 +236,7 @@ def _kill_stale() -> None:
     """Kill a worker left behind by a previous kernel / module reload."""
     try:
         pid = int(PIDFILE.read_text())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return
     _kill_group(pid)
     PIDFILE.unlink(missing_ok=True)
@@ -258,6 +270,8 @@ def _kill_group(
 def _tail(lines: int = 30) -> str:
     if _model is None:
         return ""
+    if WORKER_LOG == "stderr":
+        return "(worker output was streamed to stderr; see the log stream above)"
     try:
         return "\n".join((LOG_DIR / f"{_model}.log").read_text().splitlines()[-lines:])
     except OSError:
