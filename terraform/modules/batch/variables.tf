@@ -13,3 +13,24 @@ variable "security_group_ids" {
 variable "ecr_image" {
   type = string
 }
+
+variable "job_role_arn" {
+  type = string
+}
+
+variable "main_table_name" {
+  type = string
+}
+
+variable "mirror_data_bucket_name" {
+  type = string
+}
+
+variable "mirror_data_access_secret_arn" {
+  type = string
+}
+
+variable "mirror_research_id" {
+  type    = string
+  default = "5"
+}

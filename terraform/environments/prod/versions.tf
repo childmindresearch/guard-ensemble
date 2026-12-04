@@ -10,7 +10,7 @@ terraform {
 
   backend "s3" {
     bucket       = "guard-ensemble-tfstate"
-    key          = "guard-ensemble/dev/terraform.tfstate"
+    key          = "guard-ensemble/prod/terraform.tfstate"
     region       = "us-east-1"
     encrypt      = true
     use_lockfile = true

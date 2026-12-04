@@ -20,7 +20,7 @@ resource "aws_lambda_function" "assessment_api" {
 
   environment {
     variables = {
-      GUARD_ENSEMBLE_TABLE = aws_dynamodb_table.main.name
+      GUARD_ENSEMBLE_TABLE = var.main_table_name
     }
   }
 

@@ -2,6 +2,10 @@ locals {
   table_arns = [var.main_table_arn, "${var.main_table_arn}/index/*"]
 }
 
+data "aws_secretsmanager_secret" "mirror_data_access" {
+  name = var.mirror_data_access_secret_name
+}
+
 # Pipeline Policy --------------------------------------------------------------
 
 data "aws_iam_policy_document" "pipeline_assume" {
@@ -52,7 +56,7 @@ data "aws_iam_policy_document" "pipeline" {
       "kms:GenerateDataKey*",
       "kms:DescribeKey",
     ]
-    resources = [aws_kms_key.main_table.arn]
+    resources = [var.kms_key_arn]
     condition {
       test     = "StringEquals"
       variable = "kms:ViaService"
@@ -70,6 +74,12 @@ data "aws_iam_policy_document" "pipeline" {
     sid       = "ModelCacheObjects"
     actions   = ["s3:GetObject"]
     resources = ["${var.model_cache_bucket_arn}/*"]
+  }
+
+  statement {
+    sid       = "MirrorDataAccessSecret"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [data.aws_secretsmanager_secret.mirror_data_access.arn]
   }
 }
 
@@ -124,7 +134,7 @@ data "aws_iam_policy_document" "read_table" {
       "kms:Decrypt",
       "kms:DescribeKey",
     ]
-    resources = [aws_kms_key.main_table.arn]
+    resources = [var.kms_key_arn]
     condition {
       test     = "StringEquals"
       variable = "kms:ViaService"
@@ -164,7 +174,7 @@ resource "aws_iam_role" "dashboard" {
 data "aws_iam_policy_document" "dashboard_invoke" {
   statement {
     actions   = ["lambda:InvokeFunction", "lambda:InvokeFunctionUrl"]
-    resources = [aws_lambda_function.assessment_api.arn]
+    resources = ["arn:aws:lambda:us-east-1:${var.account_id}:function:${var.api_name}"]
     condition {
       test     = "StringEquals"
       variable = "lambda:FunctionUrlAuthType"

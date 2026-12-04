@@ -1,24 +1,27 @@
 output "table_name" {
-  value = aws_dynamodb_table.main.name
+  value = module.storage.main_table_name
 }
 
 output "table_arn" {
-  value = aws_dynamodb_table.main.arn
+  value = module.storage.main_table_arn
 }
 
 output "kms_key_arn" {
-  value = aws_kms_key.main_table.arn
+  value = module.storage.kms_key_arn
 }
 
 output "pipeline_role_arn" {
-  value = aws_iam_role.pipeline.arn
+  value = module.auth.pipeline_role_arn
 }
 
 output "dashboard_role_arn" {
-  value = aws_iam_role.dashboard.arn
+  value = module.auth.dashboard_role_arn
 }
 
 output "assessment_api_url" {
-  value = aws_lambda_function_url.assessment_api.function_url
+  value = module.api.function_url
 }
 
+output "repository_url" {
+  value = module.repository.repository_url
+}

@@ -5,3 +5,7 @@ variable "api_name" {
 variable "role_arn" {
   type = string
 }
+
+variable "main_table_name" {
+  type = string
+}

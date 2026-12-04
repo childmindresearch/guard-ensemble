@@ -6,11 +6,19 @@ variable "name_prefix" {
   type = string
 }
 
+variable "kms_key_arn" {
+  type = string
+}
+
 variable "main_table_arn" {
   type = string
 }
 
 variable "model_cache_bucket_arn" {
+  type = string
+}
+
+variable "mirror_data_access_secret_name" {
   type = string
 }
 

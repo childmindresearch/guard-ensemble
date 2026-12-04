@@ -25,21 +25,6 @@ resource "aws_iam_instance_profile" "batch_instance" {
   role = aws_iam_role.batch_instance.name
 }
 
-# Job Role
-
-resource "aws_iam_role" "batch_job" {
-  name = "${var.name_prefix}-job"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "ecs-tasks.amazonaws.com" }
-      Action    = "sts:AssumeRole"
-    }]
-  })
-}
-
 # Compute Environment ----------------------------------------------------------
 
 resource "aws_launch_template" "batch" {
@@ -55,7 +40,7 @@ resource "aws_launch_template" "batch" {
     device_name = "/dev/xvda"
 
     ebs {
-      volume_size           = 60
+      volume_size           = 128
       volume_type           = "gp3"
       encrypted             = true
       delete_on_termination = true
@@ -135,10 +120,14 @@ resource "aws_batch_job_definition" "guard_ensemble" {
   container_properties = jsonencode({
     image      = var.ecr_image
     command    = ["job"]
-    jobRoleArn = aws_iam_role.batch_job.arn
+    jobRoleArn = var.job_role_arn
     environment = [
       { name = "AWS_REGION", value = "us-east-1" },
       { name = "AWS_DEFAULT_REGION", value = "us-east-1" },
+      { name = "GUARD_ENSEMBLE_TABLE", value = var.main_table_name },
+      { name = "MIRROR_DATA_BUCKET", value = var.mirror_data_bucket_name },
+      { name = "MIRROR_DATA_ACCESS_SECRET_ARN", value = var.mirror_data_access_secret_arn },
+      { name = "MIRROR_RESEARCH_ID", value = var.mirror_research_id },
     ]
     resourceRequirements = [
       { type = "VCPU", value = "4" },
