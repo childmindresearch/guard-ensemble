@@ -188,3 +188,53 @@ resource "aws_iam_role_policy" "dashboard_invoke" {
   role   = aws_iam_role.dashboard.id
   policy = data.aws_iam_policy_document.dashboard_invoke.json
 }
+
+# Devbox -----------------------------------------------------------------------
+#
+# The devbox role is managed outside this project; this grants it just enough
+# to publish the pipeline image and stage model weights.
+
+data "aws_iam_policy_document" "devbox_publish" {
+  statement {
+    sid       = "EcrAuth"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "EcrPush"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:InitiateLayerUpload",
+      "ecr:UploadLayerPart",
+      "ecr:CompleteLayerUpload",
+      "ecr:PutImage",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:DescribeImages",
+    ]
+    resources = [var.ecr_repository_arn]
+  }
+
+  statement {
+    sid       = "ModelCache"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [var.model_cache_bucket_arn]
+  }
+
+  statement {
+    sid = "ModelCacheObjects"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:AbortMultipartUpload",
+    ]
+    resources = ["${var.model_cache_bucket_arn}/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "devbox_publish" {
+  name   = "${var.name_prefix}-publish"
+  role   = var.devbox_role_name
+  policy = data.aws_iam_policy_document.devbox_publish.json
+}

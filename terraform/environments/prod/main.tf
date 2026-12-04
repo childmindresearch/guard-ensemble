@@ -1,3 +1,7 @@
+variable "image_tag" {
+  type = string
+}
+
 variable "mirror_data_bucket_name" {
   type = string
 }
@@ -29,6 +33,8 @@ module "auth" {
   name_prefix                    = local.name_prefix
   account_id                     = data.aws_caller_identity.current.account_id
   devbox_role_arn                = data.aws_iam_role.devbox.arn
+  devbox_role_name               = data.aws_iam_role.devbox.name
+  ecr_repository_arn             = module.repository.repository_arn
   kms_key_arn                    = module.storage.kms_key_arn
   mirror_data_access_secret_name = var.mirror_data_access_secret_name
   model_cache_bucket_arn         = module.storage.model_cache_bucket_arn
@@ -44,22 +50,22 @@ module "api" {
 }
 
 module "repository" {
-  source         = "../../modules/repository"
-  devbox_role_id = data.aws_iam_role.devbox.id
+  source = "../../modules/repository"
 }
 
 module "network_basic" {
   source = "../../modules/network_basic"
 }
 
-# module "batch" {
-#   source                        = "../../modules/batch"
-#   name_prefix                   = local.name_prefix
-#   ecr_image                     = ""
-#   subnet_ids                    = [module.network_basic.subnet_id]
-#   security_group_ids            = [module.network_basic.security_group_id]
-#   job_role_arn                  = module.auth.pipeline_role_arn
-#   main_table_name               = module.storage.main_table_name
-#   mirror_data_bucket_name       = var.mirror_data_bucket_name
-#   mirror_data_access_secret_arn = module.auth.mirror_data_access_secret_arn
-# }
+module "batch" {
+  source                        = "../../modules/batch"
+  name_prefix                   = local.name_prefix
+  ecr_image                     = "${module.repository.repository_url}:${var.image_tag}"
+  subnet_ids                    = [module.network_basic.subnet_id]
+  security_group_ids            = [module.network_basic.security_group_id]
+  job_role_arn                  = module.auth.pipeline_role_arn
+  model_cache_bucket_name       = module.storage.model_cache_bucket_name
+  main_table_name               = module.storage.main_table_name
+  mirror_data_bucket_name       = var.mirror_data_bucket_name
+  mirror_data_access_secret_arn = module.auth.mirror_data_access_secret_arn
+}

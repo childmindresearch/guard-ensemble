@@ -47,6 +47,8 @@ COPY prompts/ ./prompts/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --group gpu --group kernel
 
+COPY --from=peakcom/s5cmd:v2.3.0 /s5cmd /usr/local/bin/s5cmd
+
 ENV VLLM_USE_FLASHINFER_SAMPLER=0
 
 ENTRYPOINT ["guard-ensemble"]

@@ -29,3 +29,11 @@ variable "api_name" {
 variable "devbox_role_arn" {
   type = string
 }
+
+variable "devbox_role_name" {
+  type = string
+}
+
+variable "ecr_repository_arn" {
+  type = string
+}

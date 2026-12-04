@@ -18,6 +18,10 @@ variable "job_role_arn" {
   type = string
 }
 
+variable "model_cache_bucket_name" {
+  type = string
+}
+
 variable "main_table_name" {
   type = string
 }

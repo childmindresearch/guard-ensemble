@@ -25,3 +25,11 @@ output "assessment_api_url" {
 output "repository_url" {
   value = module.repository.repository_url
 }
+
+output "model_cache_bucket_name" {
+  value = module.storage.model_cache_bucket_name
+}
+
+output "model_cache_bucket_arn" {
+  value = module.storage.model_cache_bucket_arn
+}

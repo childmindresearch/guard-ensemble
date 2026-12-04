@@ -31,30 +31,3 @@ resource "aws_ecr_lifecycle_policy" "guard_ensemble" {
     ]
   })
 }
-
-resource "aws_iam_role_policy" "devbox_ecr" {
-  role = var.devbox_role_id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Action   = "ecr:GetAuthorizationToken"
-        Effect   = "Allow"
-        Resource = "*"
-      },
-      {
-        Action = [
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:PutImage",
-          "ecr:InitiateLayerUpload",
-          "ecr:UploadLayerPart",
-          "ecr:CompleteLayerUpload",
-          "ecr:BatchGetImage",
-          "ecr:GetDownloadUrlForLayer"
-        ]
-        Effect   = "Allow"
-        Resource = "arn:aws:ecr:us-east-1:103625405479:repository/bucket-drop/redactor"
-      },
-    ]
-  })
-}

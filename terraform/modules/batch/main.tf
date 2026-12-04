@@ -42,6 +42,7 @@ resource "aws_launch_template" "batch" {
     ebs {
       volume_size           = 128
       volume_type           = "gp3"
+      throughput            = 500
       encrypted             = true
       delete_on_termination = true
     }
@@ -119,11 +120,11 @@ resource "aws_batch_job_definition" "guard_ensemble" {
 
   container_properties = jsonencode({
     image      = var.ecr_image
-    command    = ["job"]
     jobRoleArn = var.job_role_arn
     environment = [
       { name = "AWS_REGION", value = "us-east-1" },
       { name = "AWS_DEFAULT_REGION", value = "us-east-1" },
+      { name = "MODEL_CACHE_BUCKET", value = var.model_cache_bucket_name },
       { name = "GUARD_ENSEMBLE_TABLE", value = var.main_table_name },
       { name = "MIRROR_DATA_BUCKET", value = var.mirror_data_bucket_name },
       { name = "MIRROR_DATA_ACCESS_SECRET_ARN", value = var.mirror_data_access_secret_arn },
