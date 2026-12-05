@@ -3,10 +3,11 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from guard_ensemble_core import util
 from guard_ensemble_core.db import config
 from guard_ensemble_core.types import Tier
-from pydantic import BaseModel, ConfigDict, Field
 
 ## Models
 
@@ -30,8 +31,8 @@ class Source(BaseModel):
     etag: str
     last_modified: datetime
     source: Literal["mirror", "chat-drop"] = "mirror"
-    mirror_entry_id: int = Field(alias="_mirror_entry_id")
-    mirror_user_id: int = Field(alias="_mirror_user_id")
+    mirror_entry_id: int | None = Field(alias="_mirror_entry_id", default=None)
+    mirror_user_id: int | None = Field(alias="_mirror_user_id", default=None)
     status: SourceStatus
     attempts: int = 1
     run_id: str

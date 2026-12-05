@@ -1,5 +1,4 @@
 import hashlib
-import logging
 import os
 import subprocess
 from collections.abc import Mapping
@@ -8,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import polars as pl
+import structlog
 from botocore.exceptions import ClientError
 from guard_ensemble_core import util
 from guard_ensemble_core.db import client, helpers
@@ -22,9 +22,9 @@ from guard_ensemble.llm.catalog import GUARD_KEYS
 if TYPE_CHECKING:
     from types_boto3_dynamodb.service_resource import Table
 
-    from guard_ensemble.sources.mirror import Manifest
+    from guard_ensemble.sources.mirror import MirrorMetadata
 
-logger = logging.getLogger(__name__)
+logger = structlog.stdlib.get_logger()
 
 
 ## Versions
@@ -60,7 +60,7 @@ def prompts_version(prompts_dir: Path = PROMPTS_DIR) -> str:
 
 
 def put_sources(
-    manifest: Manifest,
+    listing: list[MirrorMetadata],
     status: S.SourceStatus | Mapping[str, S.SourceStatus],
     run_ctx: S.RunCtx,
     existing: Mapping[str, S.Source] | None = None,
@@ -71,11 +71,11 @@ def put_sources(
     existing = existing or {}
     now = datetime.now(UTC)
     statuses = (
-        status if isinstance(status, Mapping) else {m.key: status for m in manifest}
+        status if isinstance(status, Mapping) else {m.key: status for m in listing}
     )
 
     n = 0
-    for meta in manifest:
+    for meta in listing:
         prev = existing.get(meta.key)
         retry = prev is not None and prev.etag == meta.etag and prev.unresolved
         src = S.Source(
@@ -110,9 +110,22 @@ def put_sources(
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
-            logger.info("put_sources: %s already recorded for this ETag", meta.key)
+            logger.info(
+                "DB_PUT_DISMISSED",
+                message="Source already exists for ETag",
+                model="Source",
+                key=meta.key,
+                etag=meta.etag,
+            )
 
-    logger.info("put_sources: %d/%d written", n, len(manifest))
+    logger.info(
+        "DB_PUTS_COMPLETED",
+        message="Entities recorded to database",
+        model="Source",
+        num_listed=len(listing),
+        num_written=n,
+    )
+
     return n
 
 
@@ -157,14 +170,14 @@ def domain_failed(combined_df: pl.DataFrame) -> bool:
 
 
 def source_statuses(
-    pending: Manifest,
+    listing: list[MirrorMetadata],
     *,
     fetched_keys: set[str],
     invalid_keys: set[str],
     unlinked_keys: set[str],
 ) -> dict[str, S.SourceStatus]:
     out: dict[str, S.SourceStatus] = {}
-    for meta in pending:
+    for meta in listing:
         k = meta.key
         if k not in fetched_keys:
             out[k] = "skipped_type"
@@ -215,7 +228,14 @@ def put_run(run: S.Run, table: Table | None = None) -> None:
             run, helpers.run_key(run.run_id, run.started_at), item_kind="run"
         )
     )
-    logger.info("put_run: %s written (%s)", run.run_id, util.iso_utc(run.started_at))
+
+    logger.info(
+        "DB_PUT_COMPLETED",
+        message="Entity recorded to database",
+        model="Run",
+        id=run.run_id,
+        started_at=util.iso_utc(run.started_at),
+    )
 
 
 ## Map Dispatch Output -> Assessments
@@ -326,10 +346,10 @@ def to_assessments(
 ## Write Assessment Items
 
 
-def put_assessments(records: list[S.Assessment], table: Table | None = None) -> int:
+def put_assessments(entities: list[S.Assessment], table: Table | None = None) -> int:
     table = table or client.get_table(env.TABLE_NAME)
     n = 0
-    for a in records:
+    for a in entities:
         try:
             table.put_item(
                 Item=helpers.unpack_entity(a, {"pk": a.pk, "sk": a.sk}),
@@ -342,11 +362,22 @@ def put_assessments(records: list[S.Assessment], table: Table | None = None) -> 
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
+
             logger.warning(
-                "put_assessments: newer assessment exists for entry %s; skipped",
-                a.mirror_entry_id,
+                "DB_PUT_FAILED",
+                message="Newer Assessment exists for Mirror entry",
+                model="Assessment",
+                mirror_entry_id=a.mirror_entry_id,
             )
-    logger.info("put_assessments: %d/%d written", n, len(records))
+
+    logger.info(
+        "DB_PUTS_COMPLETED",
+        message="Entities recorded to database",
+        model="Assessment",
+        num_listed=len(entities),
+        num_written=n,
+    )
+
     return n
 
 

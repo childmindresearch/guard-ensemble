@@ -18,6 +18,7 @@ dependencies = [
   "rich>=15.0.0",
   "toolz>=1.2.0",
   "tyro>=1.0.17",
+  "structlog>=26.1.0",
 ]
 
 [project.scripts]
@@ -46,6 +47,9 @@ project = "uv"
 [tool.ty.environment]
 extra-paths = [".typings"]
 python-platform = "linux"
+
+[tool.ruff.lint]
+ignore = ["I001"]
 
 [tool.ruff.format]
 preview = true

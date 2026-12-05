@@ -4,10 +4,15 @@ import os
 import sys
 import traceback
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from guard_ensemble.llm.catalog import MODEL_KEYS, Model, model_config
 
 os.environ["VLLM_USE_FASTOKENS"] = "1"
+
+
+if TYPE_CHECKING:
+    from vllm import CompletionOutput
 
 
 def _structured(schema: dict | None) -> dict:
@@ -69,7 +74,7 @@ def serve(model: Model) -> None:
             send({"ok": False, "error": traceback.format_exc()})
 
 
-def _completion(c, with_logprobs: bool):
+def _completion(c: CompletionOutput, with_logprobs: bool):
     """Text only, or text plus per-token {decoded_token: logprob} dicts."""
     if not with_logprobs:
         return c.text

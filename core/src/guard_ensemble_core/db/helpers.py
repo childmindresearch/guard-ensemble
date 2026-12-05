@@ -1,4 +1,3 @@
-import logging
 import math
 from collections.abc import Mapping
 from datetime import datetime
@@ -6,18 +5,16 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
-from guard_ensemble_core import util
-from guard_ensemble_core.db import config
 from pydantic import BaseModel
 
-logger = logging.getLogger(__name__)
-
+from guard_ensemble_core import util
+from guard_ensemble_core.db import config
 
 ## Keys
 
 
 def source_pk(key: str) -> str:
-    return f"{config.SOURCE_PK_PREFIX}{key}"
+    return f"{config.SOURCE_MIRROR_PK_PREFIX}{key}"
 
 
 def source_key(key: str) -> dict[str, str]:

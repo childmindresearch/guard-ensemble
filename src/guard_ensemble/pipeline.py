@@ -1,9 +1,9 @@
-import logging
 import sys
 from pathlib import Path
 from typing import Literal
 
 import polars as pl
+import structlog
 from guard_ensemble_core.db import client, queries
 from guard_ensemble_core.db import entities as S
 from toolz import groupby
@@ -11,8 +11,9 @@ from toolz import groupby
 from guard_ensemble import db, dispatch, env
 from guard_ensemble.dispatch import ModelSuccess
 from guard_ensemble.sources import mirror
+from guard_ensemble.sources.mirror import MirrorMetadata
 
-logger = logging.getLogger(__name__)
+logger = structlog.stdlib.get_logger()
 
 
 def obj_keys(df: pl.DataFrame) -> list[str]:
@@ -24,7 +25,14 @@ def obj_keys(df: pl.DataFrame) -> list[str]:
 def end_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
     run_record = db.to_run(ctx, counts)
     db.put_run(run_record)
-    logger.info("run %s completed: %s", ctx.run_id, counts)
+
+    logger.info(
+        "RUN_COMPLETED",
+        message="Run completed",
+        run_id=ctx.run_id,
+        counts=counts.model_dump(),
+    )
+
     return run_record
 
 
@@ -34,9 +42,7 @@ def end_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
 Status = Literal["new", "changed", "retry", "ok"]
 
 
-def classify(
-    src: S.Source | None, meta: mirror.MirrorMetadata, init_all: bool
-) -> Status:
+def classify(src: S.Source | None, meta: MirrorMetadata, init_all: bool) -> Status:
     if src is None:
         return "new"
     if src.etag != meta.etag:
@@ -47,13 +53,13 @@ def classify(
 
 
 def diff_sources(
-    manifest: mirror.Manifest, init_all: bool = False
-) -> S.SourceDiff[mirror.MirrorMetadata]:
+    listing: list[MirrorMetadata], init_all: bool = False
+) -> S.SourceDiff[MirrorMetadata]:
     table = client.get_table(env.TABLE_NAME)
-    sources = queries.select_sources([m.key for m in manifest], table)
-    by = groupby(lambda m: classify(sources.get(m.key), m, init_all), manifest)
+    sources = queries.select_sources([m.key for m in listing], table)
+    by = groupby(lambda m: classify(sources.get(m.key), m, init_all), listing)
     return S.SourceDiff(
-        len(manifest),
+        len(listing),
         sources,
         by.get("new", []),
         by.get("changed", []),
@@ -63,17 +69,22 @@ def diff_sources(
 
 def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     ctx = db.create_run_ctx()
-    logger.info("run %s started", ctx.run_id)
 
-    manifest = mirror.pull_manifest()
+    logger.info(
+        "RUN_STARTED",
+        message="Run started",
+        run_id=ctx.run_id,
+    )
+
+    manifest = mirror.pull_listing()
     diff = diff_sources(manifest, init_all=rebuild)
     pending = diff.pending
     if not pending:
         return end_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))
 
-    records = mirror.fetch_records(pending)
-    fetched_keys = {r.meta.key for r in records}
-    df = mirror.frame_records(records)
+    objects = mirror.fetch_objects(pending)
+    fetched_keys = {r.meta.key for r in objects}
+    df = mirror.frame_objects(objects)
 
     result = dispatch.run_all(df, ctx, out_dir)
 
@@ -88,7 +99,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
         db.put_sources(pending, statuses, ctx, existing=diff.sources, overwrite=rebuild)
         return end_run(
             ctx,
-            db.run_counts(diff, n_fetched=len(records), n_invalid=len(invalid_keys)),
+            db.run_counts(diff, n_fetched=len(objects), n_invalid=len(invalid_keys)),
         )
 
     assert isinstance(result, ModelSuccess)
@@ -96,19 +107,24 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     n_invalid = len(invalid_keys)
 
     if db.domain_failed(result.tagged_df):
-        n_failed = len(records) - n_invalid
+        n_failed = len(objects) - n_invalid
         db.put_sources(pending, "failed", ctx, existing=diff.sources, overwrite=rebuild)
         end_run(
             ctx,
             db.run_counts(
                 diff,
-                n_fetched=len(records),
+                n_fetched=len(objects),
                 n_invalid=n_invalid,
                 combined_df=result.tagged_df,
                 n_failed=n_failed,
             ),
         )
-        logger.error("run %s: domain stage failed for %d rows", ctx.run_id, n_failed)
+        logger.critical(
+            "DOMAIN_MODEL_FAILED",
+            message="Domain model processing failed on all rows",
+            run_id=ctx.run_id,
+            num_failed=n_failed,
+        )
         sys.exit(1)
 
     combined_df = result.tagged_df
@@ -131,7 +147,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
         ctx,
         db.run_counts(
             diff,
-            n_fetched=len(records),
+            n_fetched=len(objects),
             n_invalid=n_invalid,
             combined_df=combined_df,
             assessments=assessments,

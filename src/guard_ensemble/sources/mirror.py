@@ -1,20 +1,21 @@
 # ruff: noqa: UP045
 import json
-import logging
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
 import boto3
 import polars as pl
+import structlog
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from guard_ensemble import env, util
 
-logger = logging.getLogger()
+logger = structlog.stdlib.get_logger()
 
 if TYPE_CHECKING:
-    from types_boto3_s3.type_defs import ObjectTypeDef
+    from types_boto3_s3 import S3Client
+    from types_boto3_s3.type_defs import ListObjectsV2RequestTypeDef, ObjectTypeDef
 
 
 class MirrorEntryResearch(BaseModel):
@@ -107,10 +108,7 @@ class MirrorMetadata(BaseModel):
     extension: str
 
 
-type Manifest = list[MirrorMetadata]
-
-
-class MirrorRecord(BaseModel):
+class MirrorObject(BaseModel):
     meta: MirrorMetadata
     entry: MirrorEntry
 
@@ -132,7 +130,7 @@ def get_ro_access_secret():
     return (access_key_id, secret_access_key)
 
 
-def create_s3_client():
+def create_s3_client() -> S3Client:
     if env.MIRROR_DATA_PROFILE:
         return boto3.Session(profile_name=env.MIRROR_DATA_PROFILE).client("s3")
 
@@ -149,10 +147,10 @@ def datetime_from_str_ts(ts: str):
     return datetime.fromtimestamp(int(ts) / 1000)
 
 
-def convert_pulled_at(manifest: list[dict]):
+def convert_pulled_at(listing: list[dict]):
     return [
         {**meta, "pulled_at": datetime_from_str_ts(meta["pulled_at"])}
-        for meta in manifest
+        for meta in listing
     ]
 
 
@@ -161,7 +159,7 @@ def re_dict(pattern: re.Pattern[str], string: str):
     return result.groupdict() if result else None
 
 
-def parse_manifest(objs: list[ObjectTypeDef]) -> list[MirrorMetadata]:
+def parse_listing(objs: list[ObjectTypeDef]) -> list[MirrorMetadata]:
     return [
         MirrorMetadata.model_validate({
             **d,
@@ -180,20 +178,22 @@ def entry_in_study(entry: MirrorEntry):
     ]
 
 
-def fetch_records(
-    manifest: list[MirrorMetadata],
+def fetch_objects(
+    listing: list[MirrorMetadata],
     *,
     bucket: str = env.MIRROR_DATA_BUCKET,
     curr_len: int = 0,
     limit: int | None = None,
-) -> list[MirrorRecord]:
+) -> list[MirrorObject]:
     s3_client = create_s3_client()
 
-    records = []
-    for meta in manifest:
+    skipped = 0
+    invalid = 0
+
+    objects = []
+    for meta in listing:
         if meta.entry_type not in {"Written", "Guided"}:
-            if env.DEBUG:
-                print("x", end="", flush=True)
+            skipped += 1
             continue
 
         object_key = meta.key
@@ -207,37 +207,49 @@ def fetch_records(
         try:
             entry = MirrorEntry(**data)
         except ValidationError as e:
-            if env.DEBUG:
-                print(f"Validation failed: {e.errors()}")
+            invalid += 1
+            logger.warning(
+                "MIRROR_VALIDATION_FAILED",
+                message="Object body failed validation",
+                errors=json.loads(e.json(include_url=False, include_input=False)),
+                key=meta.key,
+                etag=meta.etag,
+            )
             continue
 
         in_study = entry_in_study(entry)
         has_text = data.get("entry_type") in {"Written", "Guided"}
 
         if in_study and has_text:
-            if env.DEBUG:
-                print(".", end="", flush=True)
-            records.append(MirrorRecord(meta=meta, entry=entry))
+            objects.append(MirrorObject(meta=meta, entry=entry))
 
-            if limit and (curr_len + len(records)) >= limit:
+            if limit and (curr_len + len(objects)) >= limit:
                 break
         else:
-            if env.DEBUG:
-                print("x", end="", flush=True)
+            skipped += 1
 
-    return records
+    logger.info(
+        "MIRROR_FETCH_COMPLETED",
+        message="Fetched objects from Mirror data bucket",
+        num_listed=len(listing),
+        num_fetched=len(objects),
+        num_skipped=skipped,
+        num_invalid=invalid,
+    )
+
+    return objects
 
 
 def pull(
     *, limit: int | None = 500, since: datetime | None = None
-) -> list[MirrorRecord]:
+) -> list[MirrorObject]:
     s3_client = create_s3_client()
 
     cont_token = None
-    records = []
+    objects = []
 
     while True:
-        kwargs = {"Bucket": env.MIRROR_DATA_BUCKET}
+        kwargs: ListObjectsV2RequestTypeDef = {"Bucket": env.MIRROR_DATA_BUCKET}
         if cont_token:
             kwargs["ContinuationToken"] = cont_token
 
@@ -248,12 +260,12 @@ def pull(
         if not obj_list:
             break
 
-        meta = parse_manifest(list_resp["Contents"])
+        meta = parse_listing(list_resp["Contents"])
         meta_since = [t for t in meta if t.pulled_at > since] if since else meta
 
-        records.extend(fetch_records(meta_since, curr_len=len(records), limit=limit))
+        objects.extend(fetch_objects(meta_since, curr_len=len(objects), limit=limit))
 
-        if limit and len(records) > limit:
+        if limit and len(objects) > limit:
             break
 
         if list_resp.get("IsTruncated"):
@@ -261,16 +273,13 @@ def pull(
         else:
             break
 
-    if env.DEBUG and len(records) > 0:
-        print("pull complete")
-
-    return records
+    return objects
 
 
-def pull_manifest(since: datetime | None = None) -> list[MirrorMetadata]:
+def pull_listing(since: datetime | None = None) -> list[MirrorMetadata]:
     s3 = create_s3_client()
     paginator = s3.get_paginator("list_objects_v2")
-    return parse_manifest([
+    return parse_listing([
         obj
         for page in paginator.paginate(Bucket=env.MIRROR_DATA_BUCKET)
         for obj in page.get("Contents", [])
@@ -298,14 +307,14 @@ def research_column(name: str):
     )
 
 
-def frame_records(records: list[MirrorRecord]):
-    input = [rec.model_dump() for rec in records]
+def frame_objects(objects: list[MirrorObject]):
+    input = [rec.model_dump() for rec in objects]
     research = pl.col("user").struct.field("user_research").fill_null([])
 
     df = (
         pl
         .DataFrame(
-            input, schema=util.polars_schema(MirrorRecord), infer_schema_length=None
+            input, schema=util.polars_schema(MirrorObject), infer_schema_length=None
         )
         .unnest("entry")
         .with_columns(research=research)

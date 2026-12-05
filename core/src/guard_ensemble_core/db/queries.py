@@ -1,9 +1,12 @@
-import logging
+import json
 import random
 import time
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
+import structlog
 from boto3.dynamodb.conditions import ConditionBase, Key
+from pydantic import ValidationError
+
 from guard_ensemble_core.db import config, helpers
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.types import Tier
@@ -12,7 +15,7 @@ if TYPE_CHECKING:
     from types_boto3_dynamodb.service_resource import Table
 
 
-logger = logging.getLogger(__name__)
+logger = structlog.stdlib.get_logger()
 
 
 def _chunks[T](xs: list[T], n: int):
@@ -23,7 +26,8 @@ def _chunks[T](xs: list[T], n: int):
 def select_sources(keys: list[str], table: Table) -> dict[str, S.Source]:
     client = table.meta.client
 
-    unique_keys = list(dict.fromkeys(keys))  # dedupe, keep order
+    invalid = 0
+    unique_keys = list(dict.fromkeys(keys))
     found: dict[str, S.Source] = {}
 
     for chunk in _chunks(unique_keys, config.BATCH_GET_MAX_KEYS):
@@ -32,7 +36,19 @@ def select_sources(keys: list[str], table: Table) -> dict[str, S.Source]:
         while request:
             resp = client.batch_get_item(RequestItems=request)
             for item in resp.get("Responses", {}).get(table.name, []):
-                src = S.Source.model_validate(item)
+                try:
+                    src = S.Source.model_validate(item)
+                except ValidationError as e:
+                    logger.warning(
+                        "DB_VALIDATION_FAILED",
+                        message="Invalid entity returned from database",
+                        model="Source",
+                        errors=json.loads(
+                            e.json(include_url=False, include_input=False)
+                        ),
+                    )
+                    invalid += 1
+                    continue
                 found[src.key] = src
 
             request = resp.get("UnprocessedKeys") or {}
@@ -46,16 +62,22 @@ def select_sources(keys: list[str], table: Table) -> dict[str, S.Source]:
                     )
                 delay = min(2**attempt, 20) * random.uniform(0.5, 1.0)
                 logger.warning(
-                    "select_sources: %d unprocessed keys, retry %d in %.1fs",
-                    len(request[table.name]["Keys"]),
-                    attempt,
-                    delay,
+                    "DB_KEYS_UNPROCESSED",
+                    method="guard_ensemble_core.db.queries.select_sources",
+                    num_unprocessed=len(request[table.name]["Keys"]),
+                    attempt=attempt,
+                    delay=delay,
                 )
                 time.sleep(delay)
 
     logger.info(
-        "select_sources: %d keys requested, %d found", len(unique_keys), len(found)
+        "DB_BATCH_GET_COMPLETED",
+        model="Source",
+        num_requested=len(unique_keys),
+        num_found=len(found),
+        num_invalid=invalid,
     )
+
     return found
 
 
@@ -69,9 +91,12 @@ def assessments_by_tier(tier: Tier, table: Table) -> list[S.Assessment]:
     entry_tier = tier.name
     items: list[dict[str, Any]] = []
 
+    tier_cond = Key("entry_tier").eq(entry_tier)
+    sk_cond = Key("sk").begins_with(config.ASSESSMENT_SK_PREFIX)
+
     kwargs: TierQuery = {
         "IndexName": "tier-gsi",
-        "KeyConditionExpression": Key("entry_tier").eq(entry_tier),
+        "KeyConditionExpression": tier_cond & sk_cond,
     }
     while True:
         page = table.query(**kwargs)

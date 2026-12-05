@@ -5,6 +5,7 @@ import time
 from typing import Any, TypedDict
 
 import polars as pl
+import structlog
 from guard_ensemble_core.types import TIER_UNKNOWN, TIERS, DomainResult
 
 from guard_ensemble.domains.config import (
@@ -23,6 +24,8 @@ from guard_ensemble.domains.prompts import DomainPrompts, render
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
 
+logger = structlog.stdlib.get_logger()
+
 ## Model calls
 
 
@@ -37,7 +40,14 @@ def chat(stage: str, prompts: list[str], **sampling) -> list[dict]:
         chat_template_kwargs={"enable_thinking": False},
         **sampling,
     )
-    print(f"{stage}: {len(prompts)} prompts ({time.monotonic() - started:.0f}s)")
+
+    logger.info(
+        "DOMAIN_STAGE_COMPLETED",
+        message=f"'{stage}' domain stage comleted",
+        num_prompts=len(prompts),
+        duration_s=time.monotonic() - started,
+    )
+
     return [choices[0] for choices in completions]
 
 

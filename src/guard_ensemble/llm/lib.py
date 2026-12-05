@@ -4,7 +4,7 @@ if TYPE_CHECKING:
     from vllm.renderers.chat_utils import ChatCompletionMessageParam
 
 
-def create_message(text: str) -> list["ChatCompletionMessageParam"]:
+def create_message(text: str) -> list[ChatCompletionMessageParam]:
     param: ChatCompletionMessageParam = {"role": "user", "content": text}
     return [param]
 

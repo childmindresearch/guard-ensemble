@@ -255,7 +255,7 @@ def _kill_group(
         if reap is not None:
             reap.poll()
         try:
-            os.killpg(pgid, 0)  # anything left in the group?
+            os.killpg(pgid, 0)
         except ProcessLookupError:
             return
         time.sleep(0.2)
