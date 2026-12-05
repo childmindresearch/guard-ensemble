@@ -56,7 +56,7 @@ resource "aws_batch_compute_environment" "gpu" {
   compute_resources {
     type                = "EC2"
     allocation_strategy = "BEST_FIT_PROGRESSIVE"
-    instance_type       = ["g6e.xlarge"]
+    instance_type       = ["g6e.xlarge", "g6e.2xlarge"]
     min_vcpus           = 0
     max_vcpus           = 8
     subnets             = var.subnet_ids

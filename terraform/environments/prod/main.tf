@@ -61,7 +61,7 @@ module "batch" {
   source                        = "../../modules/batch"
   name_prefix                   = local.name_prefix
   ecr_image                     = "${module.repository.repository_url}:${var.image_tag}"
-  subnet_ids                    = [module.network_basic.subnet_id]
+  subnet_ids                    = module.network_basic.subnet_ids
   security_group_ids            = [module.network_basic.security_group_id]
   job_role_arn                  = module.auth.pipeline_role_arn
   model_cache_bucket_name       = module.storage.model_cache_bucket_name

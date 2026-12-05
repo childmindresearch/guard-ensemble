@@ -1,5 +1,5 @@
-output "subnet_id" {
-  value = aws_subnet.batch.id
+output "subnet_ids" {
+  value = [for s in aws_subnet.batch : s.id]
 }
 
 output "security_group_id" {
