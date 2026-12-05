@@ -15,6 +15,18 @@ from guard_ensemble.util import save_out_jsonl
 PROMPTS = domain_prompts()
 
 
+@dataclass
+class DispatchConfig:
+    save_raw_out: bool = False
+
+
+_DISPATCH_CONFIG = DispatchConfig()
+
+
+def config(*, save_raw_out: bool = False):
+    _DISPATCH_CONFIG.save_raw_out = save_raw_out
+
+
 class ModelDispatch(Protocol):
     def __call__(
         self, df: pl.DataFrame, *, validate: bool = True
@@ -74,9 +86,10 @@ def run_safe_out(
     validate: bool = True,
 ) -> ModelResult:
     guard_out = run_safe(guard, df, validate=validate)
-    out_status = "success" if guard_out.success else "failure"
-    out_stem = f"{timestamp}_ensemble-{id}_{guard}_{out_status}_out"
-    save_out_jsonl(guard_out.tagged_df, out_stem, out_dir)
+    if _DISPATCH_CONFIG.save_raw_out:
+        out_status = "success" if guard_out.success else "failure"
+        out_stem = f"{timestamp}_ensemble-{id}_{guard}_{out_status}_out"
+        save_out_jsonl(guard_out.tagged_df, out_stem, out_dir)
     return guard_out
 
 

@@ -22,7 +22,7 @@ def obj_keys(df: pl.DataFrame) -> list[str]:
     return df["_meta"].struct.field("key").to_list()
 
 
-def end_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
+def complete_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
     run_record = db.to_run(ctx, counts)
     db.put_run(run_record)
 
@@ -80,7 +80,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     diff = diff_sources(manifest, init_all=rebuild)
     pending = diff.pending
     if not pending:
-        return end_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))
+        return complete_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))
 
     objects = mirror.fetch_objects(pending)
     fetched_keys = {r.meta.key for r in objects}
@@ -97,7 +97,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
             unlinked_keys=set(),
         )
         db.put_sources(pending, statuses, ctx, existing=diff.sources, overwrite=rebuild)
-        return end_run(
+        return complete_run(
             ctx,
             db.run_counts(diff, n_fetched=len(objects), n_invalid=len(invalid_keys)),
         )
@@ -109,7 +109,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     if db.domain_failed(result.tagged_df):
         n_failed = len(objects) - n_invalid
         db.put_sources(pending, "failed", ctx, existing=diff.sources, overwrite=rebuild)
-        end_run(
+        complete_run(
             ctx,
             db.run_counts(
                 diff,
@@ -121,7 +121,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
         )
         logger.critical(
             "DOMAIN_MODEL_FAILED",
-            message="Domain model processing failed on all rows",
+            message="Domain model task failed",
             run_id=ctx.run_id,
             num_failed=n_failed,
         )
@@ -143,7 +143,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     )
     db.put_sources(pending, statuses, ctx, existing=diff.sources, overwrite=rebuild)
 
-    return end_run(
+    return complete_run(
         ctx,
         db.run_counts(
             diff,

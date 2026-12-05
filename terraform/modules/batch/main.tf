@@ -122,15 +122,20 @@ resource "aws_batch_job_definition" "guard_ensemble" {
     image      = var.ecr_image
     jobRoleArn = var.job_role_arn
     environment = [
-      { name = "AWS_REGION", value = "us-east-1" },
-      { name = "AWS_DEFAULT_REGION", value = "us-east-1" },
-      { name = "GUARD_ENSEMBLE_WORKER_LOG", value = "stderr" },
-      { name = "PYTHONUNBUFFERED", value = "1" },
-      { name = "MODEL_CACHE_BUCKET", value = var.model_cache_bucket_name },
-      { name = "GUARD_ENSEMBLE_TABLE", value = var.main_table_name },
-      { name = "MIRROR_DATA_BUCKET", value = var.mirror_data_bucket_name },
-      { name = "MIRROR_DATA_ACCESS_SECRET_ARN", value = var.mirror_data_access_secret_arn },
-      { name = "MIRROR_RESEARCH_ID", value = var.mirror_research_id },
+      # Suppress diff noise by constructing the env list from map kv iteration,
+      # otherwise the array order deviates from state, causing plan/apply to
+      # show unnecessary changes
+      for name, value in {
+        AWS_REGION                    = "us-east-1"
+        AWS_DEFAULT_REGION            = "us-east-1"
+        GUARD_ENSEMBLE_WORKER_LOG     = "stderr"
+        PYTHONUNBUFFERED              = "1"
+        MODEL_CACHE_BUCKET            = var.model_cache_bucket_name
+        GUARD_ENSEMBLE_TABLE          = var.main_table_name
+        MIRROR_DATA_BUCKET            = var.mirror_data_bucket_name
+        MIRROR_DATA_ACCESS_SECRET_ARN = var.mirror_data_access_secret_arn
+        MIRROR_RESEARCH_ID            = var.mirror_research_id
+      } : { name = name, value = value }
     ]
     resourceRequirements = [
       { type = "VCPU", value = "4" },

@@ -30,7 +30,6 @@ logger = structlog.stdlib.get_logger()
 
 
 def chat(stage: str, prompts: list[str], **sampling) -> list[dict]:
-    """One completion per prompt ({"text", "logprobs"}), timed and logged."""
     if not prompts:
         return []
     started = time.monotonic()
@@ -43,7 +42,7 @@ def chat(stage: str, prompts: list[str], **sampling) -> list[dict]:
 
     logger.info(
         "DOMAIN_STAGE_COMPLETED",
-        message=f"'{stage}' domain stage comleted",
+        message=f"'{stage}' domain stage completed",
         num_prompts=len(prompts),
         duration_s=time.monotonic() - started,
     )
@@ -291,8 +290,22 @@ def run(
         print("WARN: Domain model input validation is TBD")
 
     rows = df.to_dicts()
+
+    runner.load(MODEL)
+
+    started = time.monotonic()
+
     scores, to_rate = run_gate(rows, prompts)
     rated, raw, errors = run_rating(rows, prompts, to_rate)
+
+    logger.info(
+        "DOMAIN_MODEL_COMPLETED",
+        message="Domain model task completed",
+        num_submitted=len(rows) * len(prompts),
+        num_rated=sum(len(v) for v in to_rate.values()),
+        duration_s=time.monotonic() - started,
+    )
+
     results = [
         {
             key: rated[index].get(key) or unscored_result(scores[index][key])

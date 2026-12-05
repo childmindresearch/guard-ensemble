@@ -40,14 +40,12 @@ def serve(model: Model) -> None:
         spec = model_config(model)
         path = str(Path("/models") / model)
         llm = LLM(model=path, **spec.get("llm_kwargs", {}))
-    except Exception:  # noqa: BLE001 -- any load failure is reported to the parent
+    except Exception:  # noqa: BLE001
         send({"ok": False, "error": traceback.format_exc()})
         return
 
     send({"ok": True, "ready": True})
 
-    # The runner sets TQDM_DISABLE when streaming our stderr to a line-oriented
-    # log driver, where a \r-driven progress bar collapses into one huge line.
     use_tqdm = not os.environ.get("TQDM_DISABLE")
 
     for line in sys.stdin:
@@ -60,7 +58,7 @@ def serve(model: Model) -> None:
                 outs = llm.chat(
                     req["inputs"],
                     params,
-                    use_tqdm=use_tqdm,  # progress bar goes to the log
+                    use_tqdm=use_tqdm,
                     chat_template_kwargs=req.get("chat_template_kwargs"),
                 )
             elif req["mode"] == "generate":
@@ -70,12 +68,11 @@ def serve(model: Model) -> None:
             with_lp = req["sampling"].get("logprobs") is not None
             result = [[_completion(c, with_lp) for c in o.outputs] for o in outs]
             send({"ok": True, "result": result})
-        except Exception:  # noqa: BLE001 -- report and keep serving; model stays loaded
+        except Exception:  # noqa: BLE001
             send({"ok": False, "error": traceback.format_exc()})
 
 
 def _completion(c: CompletionOutput, with_logprobs: bool):
-    """Text only, or text plus per-token {decoded_token: logprob} dicts."""
     if not with_logprobs:
         return c.text
     steps = []

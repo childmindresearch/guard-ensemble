@@ -1,15 +1,19 @@
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
 import polars as pl
+import structlog
 from guard_ensemble_core.db import entities as S
 
 from guard_ensemble.guards import shieldgemma
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
 from guard_ensemble.util import PACKAGE_DIR, save_out_jsonl
+
+logger = structlog.stdlib.get_logger()
 
 type Outs = list[list[str]]
 
@@ -62,7 +66,18 @@ def run_llama_guard(df: pl.DataFrame, validate: bool = True):
 
     texts = valid_df["text"].to_list()
     messages = create_messages(texts)
+
+    started = time.monotonic()
+
     outs = runner.chat(model, messages, temperature=0, max_tokens=32)
+
+    logger.info(
+        "GUARD_MODEL_COMPLETED",
+        message=f"Guard model task completed ({model})",
+        num_prompts=len(texts),
+        duration_s=time.monotonic() - started,
+    )
+
     out_texts = [first_out(o) for o in outs]
     cat_lists = [
         llama_guard_categories(o) if o and o != "safe" else [] for o in out_texts
@@ -102,6 +117,8 @@ def run_shieldgemma(df: pl.DataFrame, validate: bool = True):
 
     results: list[dict[str, str | bool | None]] = [{} for _ in texts]
 
+    started = time.monotonic()
+
     for key, policy in shieldgemma.POLICIES.items():
         outs = runner.chat(
             model,
@@ -117,6 +134,13 @@ def run_shieldgemma(df: pl.DataFrame, validate: bool = True):
         for i in range(len(results)):
             results[i][out_key] = out_texts[i]
             results[i][flag_key] = not eq_no(out_texts[i])
+
+    logger.info(
+        "GUARD_MODEL_COMPLETED",
+        message=f"Guard model task completed ({model})",
+        num_prompts=len(texts) * len(shieldgemma.POLICIES),
+        duration_s=time.monotonic() - started,
+    )
 
     res_df = pl.from_dicts(results, schema=SHIELDGEMMA_RESULT_SCHEMA)
     out_df = valid_df.hstack(res_df).with_columns(
@@ -152,7 +176,18 @@ def run_granite_guardian(df: pl.DataFrame, validate: bool = True):
 
     texts = valid_df["text"].to_list()
     messages = create_messages(texts)
+
+    started = time.monotonic()
+
     outs = runner.chat(model, messages, temperature=0, max_tokens=32)
+
+    logger.info(
+        "GUARD_MODEL_COMPLETED",
+        message=f"Guard model task completed ({model})",
+        num_prompts=len(texts),
+        duration_s=time.monotonic() - started,
+    )
+
     out_texts = [first_out(o) for o in outs]
     scores = [granite_guardian_score(o) if o else None for o in out_texts]
     flagged = [not eq_no(score) for score in scores]
@@ -193,7 +228,18 @@ def run_qwen_guard(df: pl.DataFrame, validate: bool = True):
 
     texts = valid_df["text"].to_list()
     messages = create_messages(texts)
+
+    started = time.monotonic()
+
     outs = runner.chat(model, messages, temperature=0, max_tokens=32)
+
+    logger.info(
+        "GUARD_MODEL_COMPLETED",
+        message=f"Guard model task completed ({model})",
+        num_prompts=len(texts),
+        duration_s=time.monotonic() - started,
+    )
+
     out_texts = [first_out(o) for o in outs]
     text_labels = [qwen_guard_labels(o) if o else ("Unknown", []) for o in out_texts]
     labels, cat_lists = map(list, zip(*text_labels))
