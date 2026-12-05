@@ -43,5 +43,9 @@ members = ["core", "api"]
 [tool.ty.project-manager]
 project = "uv"
 
+[tool.ty.environment]
+extra-paths = [".typings"]
+python-platform = "linux"
+
 [tool.ruff.format]
 preview = true

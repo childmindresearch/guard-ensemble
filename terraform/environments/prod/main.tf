@@ -69,3 +69,10 @@ module "batch" {
   mirror_data_bucket_name       = var.mirror_data_bucket_name
   mirror_data_access_secret_arn = module.auth.mirror_data_access_secret_arn
 }
+
+module "scheduler" {
+  source                   = "../../modules/scheduler"
+  name_prefix              = local.name_prefix
+  batch_job_queue_arn      = module.batch.job_queue_arn
+  batch_job_definition_arn = module.batch.job_definition_arn
+}

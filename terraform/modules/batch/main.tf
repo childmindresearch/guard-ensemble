@@ -103,7 +103,7 @@ resource "aws_batch_job_definition" "guard_ensemble" {
   platform_capabilities = ["EC2"]
 
   retry_strategy {
-    attempts = 3
+    attempts = 2
     evaluate_on_exit {
       on_status_reason = "Host EC2*"
       action           = "RETRY"
@@ -115,7 +115,7 @@ resource "aws_batch_job_definition" "guard_ensemble" {
   }
 
   timeout {
-    attempt_duration_seconds = 3600
+    attempt_duration_seconds = 2 * 60 * 60
   }
 
   container_properties = jsonencode({
