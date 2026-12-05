@@ -3,11 +3,13 @@ variable "image_tag" {
 }
 
 variable "mirror_data_bucket_name" {
-  type = string
+  type    = string
+  default = "cmi-mirror-research-data-production-5895463cf3cfa3086595eb0b89"
 }
 
 variable "mirror_data_access_secret_name" {
-  type = string
+  type    = string
+  default = "msm-controller-mirror-data-access"
 }
 
 data "aws_caller_identity" "current" {}
