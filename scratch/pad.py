@@ -1,5 +1,3 @@
-import logging
-
 import polars as pl  # noqa: F401
 from guard_ensemble_core import runtime
 from guard_ensemble_core.db import client
@@ -7,9 +5,11 @@ from guard_ensemble_core.db import client
 import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
 import guard_ensemble.guards.model as guards
-from guard_ensemble import db, dispatch, pipeline, util
+from guard_ensemble import db, dispatch, logger, pipeline, util
 from guard_ensemble.llm import catalog, runner, worker
 from guard_ensemble.sources import mirror
+
+logger.configure_logging()
 
 
 def reload_modules():
@@ -28,13 +28,6 @@ def reload_modules():
     importlib.reload(mirror)
     importlib.reload(dispatch)
     importlib.reload(pipeline)
-
-
-logging.basicConfig(
-    filename=util.PACKAGE_DIR / "logs" / "out.log",
-    encoding="utf-8",
-    level=logging.INFO,
-)
 
 
 runner.stop()

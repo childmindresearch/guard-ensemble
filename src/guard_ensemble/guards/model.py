@@ -74,6 +74,7 @@ def run_llama_guard(df: pl.DataFrame, validate: bool = True):
     logger.info(
         "GUARD_MODEL_COMPLETED",
         message=f"Guard model task completed ({model})",
+        model=model,
         num_prompts=len(texts),
         duration_s=time.monotonic() - started,
     )
@@ -138,6 +139,7 @@ def run_shieldgemma(df: pl.DataFrame, validate: bool = True):
     logger.info(
         "GUARD_MODEL_COMPLETED",
         message=f"Guard model task completed ({model})",
+        model=model,
         num_prompts=len(texts) * len(shieldgemma.POLICIES),
         duration_s=time.monotonic() - started,
     )
@@ -184,6 +186,7 @@ def run_granite_guardian(df: pl.DataFrame, validate: bool = True):
     logger.info(
         "GUARD_MODEL_COMPLETED",
         message=f"Guard model task completed ({model})",
+        model=model,
         num_prompts=len(texts),
         duration_s=time.monotonic() - started,
     )
@@ -236,6 +239,7 @@ def run_qwen_guard(df: pl.DataFrame, validate: bool = True):
     logger.info(
         "GUARD_MODEL_COMPLETED",
         message=f"Guard model task completed ({model})",
+        model=model,
         num_prompts=len(texts),
         duration_s=time.monotonic() - started,
     )
