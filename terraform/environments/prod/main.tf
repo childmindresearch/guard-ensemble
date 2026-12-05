@@ -78,3 +78,14 @@ module "scheduler" {
   batch_job_queue_arn      = module.batch.job_queue_arn
   batch_job_definition_arn = module.batch.job_definition_arn
 }
+
+module "alerts" {
+  source                     = "../../modules/alerts"
+  name_prefix                = local.name_prefix
+  job_queue_arn              = module.batch.job_queue_arn
+  schedule_group_name        = module.scheduler.schedule_group_name
+  alert_email                = "amani.del_pilar@childmind.org"
+  slack_username             = "${local.name_prefix}-alerts"
+  slack_lambda_function_name = "${local.name_prefix}-notify-slack"
+  slack_webhook_secret_id    = "msm-monitoring-slack-webhook"
+}

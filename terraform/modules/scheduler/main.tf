@@ -29,8 +29,13 @@ resource "aws_iam_role_policy" "scheduler_submit" {
   })
 }
 
+resource "aws_scheduler_schedule_group" "batch" {
+  name = "${var.name_prefix}-batch"
+}
+
 resource "aws_scheduler_schedule" "pipeline" {
   name                         = "${var.name_prefix}-pipeline"
+  group_name                   = aws_scheduler_schedule_group.batch.name
   schedule_expression          = "cron(0 0/6 * * ? *)"
   schedule_expression_timezone = "America/New_York"
 
