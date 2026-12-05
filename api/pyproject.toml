@@ -8,7 +8,7 @@ dependencies = [
   "guard-ensemble-core",
   "boto3>=1.44.3",
   "boto3[crt]>=1.44.3",
-  "fastapi[standard]>=0.165.0",
+  "fastapi[standard]>=0.133.0,<0.137.0",
   "mangum>=0.22.0",
   "pydantic>=2.14.3",
 ]
