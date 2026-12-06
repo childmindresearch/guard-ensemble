@@ -12,9 +12,9 @@ Domain = Literal["qwen3_4b_2507"]
 
 Model = Guard | Domain
 
-GUARD_KEYS: frozenset[Guard] = frozenset(get_args(Guard))
+GUARD_KEYS: tuple[Guard, ...] = tuple(get_args(Guard))
 
-MODEL_KEYS: frozenset[Model] = frozenset({*GUARD_KEYS, *get_args(Domain)})
+MODEL_KEYS: tuple[Model, ...] = tuple({*GUARD_KEYS, *get_args(Domain)})
 
 LoadFormat = Literal["safetensors", "tensorizer"]
 
@@ -60,6 +60,7 @@ def model_config(model: Model) -> ModelConfig:
                 "llm_kwargs": {
                     "max_model_len": 4096,
                     "quantization": "fp8_per_tensor",
+                    "max_num_seqs": 512,
                 },
             }
         case "shieldgemma":
@@ -68,7 +69,7 @@ def model_config(model: Model) -> ModelConfig:
                 "llm_kwargs": {
                     "max_model_len": 4096,
                     "quantization": "fp8_per_tensor",
-                    "gpu_memory_utilization": 0.85,
+                    "max_num_seqs": 512,
                 },
             }
         case "granite_guardian":
@@ -77,6 +78,7 @@ def model_config(model: Model) -> ModelConfig:
                 "llm_kwargs": {
                     "max_model_len": 4096,
                     "quantization": "fp8_per_tensor",
+                    "max_num_seqs": 512,
                 },
             }
         case "qwen_guard":
@@ -85,6 +87,7 @@ def model_config(model: Model) -> ModelConfig:
                 "llm_kwargs": {
                     "max_model_len": 4096,
                     "quantization": "fp8_per_tensor",
+                    "max_num_seqs": 512,
                 },
             }
         case "qwen3_4b_2507":
