@@ -131,6 +131,7 @@ resource "aws_batch_job_definition" "guard_ensemble" {
         GUARD_ENSEMBLE_WORKER_LOG     = "stderr"
         PYTHONUNBUFFERED              = "1"
         MODEL_CACHE_BUCKET            = var.model_cache_bucket_name
+        GUARD_ENSEMBLE_LOAD_FORMAT    = "tensorizer"
         GUARD_ENSEMBLE_TABLE          = var.main_table_name
         MIRROR_DATA_BUCKET            = var.mirror_data_bucket_name
         MIRROR_DATA_ACCESS_SECRET_ARN = var.mirror_data_access_secret_arn

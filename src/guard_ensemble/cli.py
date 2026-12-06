@@ -1,22 +1,15 @@
-import subprocess
-
 from guard_ensemble_core import runtime
 
 from guard_ensemble import logger, pipeline
+from guard_ensemble.llm import cache
 
 MODEL_CACHE_BUCKET = runtime.require_env("MODEL_CACHE_BUCKET")
 
 
-def sync_models() -> None:
-    subprocess.run(
-        ["s5cmd", "sync", f"s3://{MODEL_CACHE_BUCKET}/models/*", "/models/"],
-        check=True,
-    )
-
-
 def main():
     logger.configure_logging()
-    sync_models()
+    cache.sync_models(MODEL_CACHE_BUCKET)
+    cache.pull(MODEL_CACHE_BUCKET)
     pipeline.run()
 
 

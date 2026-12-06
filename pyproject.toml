@@ -30,8 +30,11 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = ["types-boto3[dynamodb,s3,secretsmanager]>=1.44.3"]
-# Keep `uv lock|sync` working in non-Linux environments
-gpu = ["vllm>=0.34; sys_platform == 'linux'", "fastokens; sys_platform == 'linux'"]
+gpu = [
+  "vllm>=0.34; sys_platform == 'linux'",
+  "fastokens; sys_platform == 'linux'",
+  "tensorizer>=2.10; sys_platform == 'linux'",
+]
 kernel = ["ipykernel>=6.29"]
 
 [tool.uv.sources]

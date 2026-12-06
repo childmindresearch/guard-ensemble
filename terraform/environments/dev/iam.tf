@@ -9,6 +9,10 @@ locals {
   table_arns   = [aws_dynamodb_table.main.arn, "${aws_dynamodb_table.main.arn}/index/*"]
 }
 
+data "aws_s3_bucket" "model_cache" {
+  bucket = "guard-ensemble-prod-model-cache"
+}
+
 # Pipeline Policy --------------------------------------------------------------
 
 data "aws_iam_policy_document" "pipeline_assume" {
@@ -65,6 +69,18 @@ data "aws_iam_policy_document" "pipeline" {
       variable = "kms:ViaService"
       values   = ["dynamodb.us-east-1.amazonaws.com"]
     }
+  }
+
+  statement {
+    sid       = "ModelCache"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [data.aws_s3_bucket.model_cache.arn]
+  }
+
+  statement {
+    sid       = "ModelCacheObjects"
+    actions   = ["s3:GetObject"]
+    resources = ["${data.aws_s3_bucket.model_cache.arn}/*"]
   }
 }
 

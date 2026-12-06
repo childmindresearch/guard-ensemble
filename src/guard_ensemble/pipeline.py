@@ -59,12 +59,8 @@ def classify(src: S.Source | None, meta: MirrorMetadata, init_all: bool) -> Stat
 def diff_sources(
     table: Table, listing: list[MirrorMetadata], init_all: bool = False
 ) -> S.SourceDiff[MirrorMetadata]:
-    failed = db_queries.sources_by_status(table, "failed")
-    sources = db_queries.sources_by_keys(
-        table,
-        [m.key for m in listing if m.key not in failed or failed[m.key].etag != m.etag],
-    )
-    by = groupby(lambda meta: classify(sources.get(meta.key), meta, init_all), listing)
+    sources = db_queries.sources_by_keys(table, [m.key for m in listing])
+    by = groupby(lambda m: classify(sources.get(m.key), m, init_all), listing)
     return S.SourceDiff(
         len(listing),
         sources,
@@ -81,8 +77,10 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
 
     table = db_client.get_table(env.TABLE_NAME)
 
-    last_modified_marker = db_queries.get_last_modified_marker(table)
-    manifest = mirror.pull_listing(since=last_modified_marker.value)
+    # last_modified_marker = db_queries.get_last_modified_marker(table)
+    # manifest = mirror.pull_listing(since=last_modified_marker.value)
+
+    manifest = mirror.pull_listing()
 
     diff = diff_sources(table, manifest, init_all=rebuild)
 

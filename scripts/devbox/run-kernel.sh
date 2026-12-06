@@ -26,6 +26,10 @@ SOCKET_DIR=/tmp/svim-k
 runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 creds="$runtime_dir/guard-ensemble-aws-credentials"
 
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+mkdir "$scratch"/{models,cache}
+
 (
   umask 077
   cat >"$creds" <<EOF
@@ -67,17 +71,18 @@ docker run \
   --user "$(id -u):$(id -g)" \
   --gpus all \
   --network host \
-  -v /opt/dlami/nvme/models:/models \
-  -v vllm-cache:/tmp/.cache \
+  -v "$scratch/models:/models" \
+  -v "$scratch/cache:/cache" \
   -v "$SOCKET_DIR":/run/kernel \
   -v "$PWD:/app" \
   -v ~/.aws/config:/tmp/.aws/config:ro \
   -v "$creds:/run/secrets/aws-credentials:ro" \
   -e USER="$(id -un)" \
-  -e TORCHINDUCTOR_CACHE_DIR=/tmp/.cache/torchinductor \
   -e HOME=/tmp \
   -e GUARD_ENSEMBLE_TABLE=guard-ensemble-dev-main \
   -e GUARD_ENSEMBLE_VERSION=dev-alpha-0 \
+  -e GUARD_ENSEMBLE_LOAD_FORMAT=tensorizer \
+  -e MODEL_CACHE_BUCKET=guard-ensemble-prod-model-cache \
   -e MIRROR_DATA_BUCKET \
   -e MIRROR_DATA_PROFILE=data \
   -e MIRROR_RESEARCH_ID=5 \

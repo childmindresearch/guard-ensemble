@@ -6,7 +6,7 @@ import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
 import guard_ensemble.guards.model as guards
 from guard_ensemble import db, dispatch, logger, pipeline, util
-from guard_ensemble.llm import catalog, runner, worker
+from guard_ensemble.llm import cache, catalog, runner, worker
 from guard_ensemble.sources import mirror
 
 logger.configure_logging()
@@ -48,5 +48,10 @@ res = guards.run_llama_guard(labelled_df.head(100), validate=False)
 ## Mirror ----------------------------------------------------------------------
 
 table = db_client.get_table(runtime.require_env("GUARD_ENSEMBLE_TABLE"))
+
+MODEL_CACHE_BUCKET = runtime.require_env("MODEL_CACHE_BUCKET")
+
+cache.sync_models(MODEL_CACHE_BUCKET)
+cache.pull(MODEL_CACHE_BUCKET)
 
 p_out = pipeline.run()

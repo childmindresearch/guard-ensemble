@@ -26,7 +26,7 @@ RUN uv export --frozen --only-group gpu --no-hashes -o /gpu-requirements.txt
 
 FROM base
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && apt-get install -y --no-install-recommends gcc libc6-dev curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=gpu-reqs /gpu-requirements.txt /tmp/gpu-requirements.txt
@@ -49,6 +49,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY --from=peakcom/s5cmd:v2.3.0 /s5cmd /usr/local/bin/s5cmd
 
-ENV VLLM_USE_FLASHINFER_SAMPLER=0
+RUN mkdir -p /cache && chmod 1777 /cache
+
+ENV VLLM_USE_FLASHINFER_SAMPLER=0 \
+    VLLM_CACHE_ROOT=/cache/vllm \
+    TORCHINDUCTOR_CACHE_DIR=/cache/torchinductor \
+    TRITON_CACHE_DIR=/cache/triton
 
 ENTRYPOINT ["guard-ensemble"]

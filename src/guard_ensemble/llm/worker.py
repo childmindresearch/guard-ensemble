@@ -6,7 +6,7 @@ import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from guard_ensemble.llm.catalog import MODEL_KEYS, Model, model_config
+from guard_ensemble.llm.catalog import MODEL_KEYS, Model, loader_kwargs, model_config
 
 os.environ["VLLM_USE_FASTOKENS"] = "1"
 
@@ -39,7 +39,7 @@ def serve(model: Model) -> None:
 
         spec = model_config(model)
         path = str(Path("/models") / model)
-        llm = LLM(model=path, **spec.get("llm_kwargs", {}))
+        llm = LLM(model=path, **loader_kwargs(model), **spec.get("llm_kwargs", {}))
     except Exception:  # noqa: BLE001
         send({"ok": False, "error": traceback.format_exc()})
         return
