@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 from guard_ensemble_core import util
 from guard_ensemble_core.db import config as db_config
@@ -100,8 +100,16 @@ def assessment_sk(entry_date: datetime, entry_id: int) -> str:
 type AssessmentStatus = Literal["complete", "partial", "superseded"]
 
 
+def _tier_name(tier: Tier) -> str:
+    return tier.name
+
+
+# Override Pydantic'z serialization of `IntEnum` as `int` in json mode
+TierName = Annotated[Tier, PlainSerializer(_tier_name, when_used="json")]
+
+
 class AssessmentDomain(DomainResult):
-    effective_tier: Tier | None = None
+    effective_tier: TierName | None = None
     gate: GateScore | None = None
 
 
@@ -126,7 +134,7 @@ class Assessment(BaseModel):
     mirror_flags: dict[str, bool | None]
 
     # Summary
-    entry_tier: Tier
+    entry_tier: TierName
     entry_reasons: list[str]
     any_guard_flagged: bool
     status: AssessmentStatus

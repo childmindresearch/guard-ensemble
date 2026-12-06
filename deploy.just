@@ -5,9 +5,10 @@ _prod-image:
 pipeline image-tag="$(just deploy _prod-image)":
     @terraform -chdir=terraform/environments/prod apply -var="image_tag={{ image-tag }}"
 
-build-api:
+build-api *flags:
     #!/usr/bin/env bash
     set -euo pipefail
+    {{ if flags != "--verbose" { "exec 3>&1; exec >/dev/null 2>&1" } else { "" } }}
     rm -rf api/build
     mkdir -p api/build/package
 
@@ -25,6 +26,11 @@ build-api:
 
     (cd api/build/package && zip -qr ../lambda.zip . -x '*/__pycache__/*')
 
-api: build-api
-    terraform -chdir=terraform/environments/prod apply \
+    echo "Compiled Lambda package to api/build/lambda.zip" >&3
+
+prod-api apply="": build-api
+    terraform -chdir=terraform/environments/prod {{ if apply != "--apply" { "plan" } else { "apply" } }} \
               -target=module.api -var="image_tag=$(just -f {{ source_file() }} _prod-image)}"
+
+dev-api apply="": build-api
+    terraform -chdir=terraform/environments/dev {{ if apply != "--apply" { "plan" } else { "apply" } }}
