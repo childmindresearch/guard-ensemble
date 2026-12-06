@@ -1,6 +1,6 @@
 import polars as pl  # noqa: F401
 from guard_ensemble_core import runtime
-from guard_ensemble_core.db import client
+from guard_ensemble_core.db import client as db_client
 
 import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
@@ -16,7 +16,7 @@ def reload_modules():
     import importlib
 
     importlib.reload(runtime)
-    importlib.reload(client)
+    importlib.reload(db_client)
     importlib.reload(catalog)
     importlib.reload(db)
     importlib.reload(domains)
@@ -47,6 +47,6 @@ res = guards.run_llama_guard(labelled_df.head(100), validate=False)
 
 ## Mirror ----------------------------------------------------------------------
 
-table = client.get_table(runtime.require_env("GUARD_ENSEMBLE_TABLE"))
+table = db_client.get_table(runtime.require_env("GUARD_ENSEMBLE_TABLE"))
 
 p_out = pipeline.run()

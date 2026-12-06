@@ -10,8 +10,9 @@ import polars as pl
 import structlog
 from botocore.exceptions import ClientError
 from guard_ensemble_core import util
-from guard_ensemble_core.db import client, helpers
+from guard_ensemble_core.db import client as db_client
 from guard_ensemble_core.db import entities as S
+from guard_ensemble_core.db import lib as db_lib
 from guard_ensemble_core.types import Tier
 
 from guard_ensemble import env
@@ -67,14 +68,14 @@ def put_sources(
     table: Table | None = None,
     overwrite: bool = False,
 ) -> int:
-    table = table or client.get_table(env.TABLE_NAME)
+    table = table or db_client.get_table(env.TABLE_NAME)
     existing = existing or {}
     now = datetime.now(UTC)
     statuses = (
         status if isinstance(status, Mapping) else {m.key: status for m in listing}
     )
 
-    n = 0
+    written = 0
     for meta in listing:
         prev = existing.get(meta.key)
         retry = prev is not None and prev.etag == meta.etag and prev.unresolved
@@ -100,13 +101,10 @@ def put_sources(
                 ":failed": "failed",
             }
         try:
-            table.put_item(
-                Item=helpers.unpack_entity(
-                    src, helpers.source_key(meta.key), item_kind="source"
-                ),
-                **kwargs,
-            )
-            n += 1
+            db_keys = db_lib.source_key(meta.key)
+            item = db_lib.unpack_entity(src, db_keys, item_kind="source")
+            table.put_item(Item=item, **kwargs)
+            written += 1
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
@@ -123,10 +121,10 @@ def put_sources(
         message="Entities recorded to database",
         model="Source",
         num_listed=len(listing),
-        num_written=n,
+        num_written=written,
     )
 
-    return n
+    return written
 
 
 ## Write Run Item
@@ -222,10 +220,10 @@ def run_counts(
 
 
 def put_run(run: S.Run, table: Table | None = None) -> None:
-    table = table or client.get_table(env.TABLE_NAME)
+    table = table or db_client.get_table(env.TABLE_NAME)
     table.put_item(
-        Item=helpers.unpack_entity(
-            run, helpers.run_key(run.run_id, run.started_at), item_kind="run"
+        Item=db_lib.unpack_entity(
+            run, db_lib.run_key(run.run_id, run.started_at), item_kind="run"
         )
     )
 
@@ -347,12 +345,12 @@ def to_assessments(
 
 
 def put_assessments(entities: list[S.Assessment], table: Table | None = None) -> int:
-    table = table or client.get_table(env.TABLE_NAME)
+    table = table or db_client.get_table(env.TABLE_NAME)
     n = 0
     for a in entities:
         try:
             table.put_item(
-                Item=helpers.unpack_entity(a, {"pk": a.pk, "sk": a.sk}),
+                Item=db_lib.unpack_entity(a, {"pk": a.pk, "sk": a.sk}),
                 ConditionExpression=(
                     "attribute_not_exists(assessed_at) OR assessed_at <= :assessed_at"
                 ),

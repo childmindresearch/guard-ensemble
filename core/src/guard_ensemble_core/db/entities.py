@@ -6,10 +6,22 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from guard_ensemble_core import util
-from guard_ensemble_core.db import config
+from guard_ensemble_core.db import config as db_config
 from guard_ensemble_core.types import Tier
 
 ## Models
+
+
+def epoch() -> datetime:
+    return datetime.fromtimestamp(0, tz=UTC)
+
+
+class LastModifiedMarker(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: datetime = Field(default_factory=epoch)
+    updated_at: datetime = Field(default_factory=epoch)
+
 
 type ItemKind = Literal["run", "source"]
 
@@ -77,11 +89,11 @@ class Run(RunCtx, RunCounts):
 
 
 def assessment_pk(participant_code: str) -> str:
-    return f"{config.ASSESSMENT_PK_PREFIX}{participant_code}"
+    return f"{db_config.ASSESSMENT_PK_PREFIX}{participant_code}"
 
 
 def assessment_sk(entry_date: datetime, entry_id: int) -> str:
-    return f"{config.ASSESSMENT_SK_PREFIX}{util.iso_utc(entry_date)}#{entry_id}"
+    return f"{db_config.ASSESSMENT_SK_PREFIX}{util.iso_utc(entry_date)}#{entry_id}"
 
 
 type AssessmentStatus = Literal["complete", "partial", "superseded"]
@@ -90,7 +102,7 @@ type AssessmentStatus = Literal["complete", "partial", "superseded"]
 class Assessment(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    schema_version: int = config.SCHEMA_VERSION
+    schema_version: int = db_config.SCHEMA_VERSION
 
     # Relation
     participant_code: str

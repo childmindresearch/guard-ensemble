@@ -1,17 +1,21 @@
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import polars as pl
 import structlog
-from guard_ensemble_core.db import client, queries
+from guard_ensemble_core.db import client as db_client
 from guard_ensemble_core.db import entities as S
+from guard_ensemble_core.db import queries as db_queries
 from toolz import groupby
 
 from guard_ensemble import db, dispatch, env
 from guard_ensemble.dispatch import ModelSuccess
 from guard_ensemble.sources import mirror
 from guard_ensemble.sources.mirror import MirrorMetadata
+
+if TYPE_CHECKING:
+    from types_boto3_dynamodb.service_resource import Table
 
 logger = structlog.stdlib.get_logger()
 
@@ -53,11 +57,14 @@ def classify(src: S.Source | None, meta: MirrorMetadata, init_all: bool) -> Stat
 
 
 def diff_sources(
-    listing: list[MirrorMetadata], init_all: bool = False
+    table: Table, listing: list[MirrorMetadata], init_all: bool = False
 ) -> S.SourceDiff[MirrorMetadata]:
-    table = client.get_table(env.TABLE_NAME)
-    sources = queries.select_sources([m.key for m in listing], table)
-    by = groupby(lambda m: classify(sources.get(m.key), m, init_all), listing)
+    failed = db_queries.sources_by_status(table, "failed")
+    sources = db_queries.sources_by_keys(
+        table,
+        [m.key for m in listing if m.key not in failed or failed[m.key].etag != m.etag],
+    )
+    by = groupby(lambda meta: classify(sources.get(meta.key), meta, init_all), listing)
     return S.SourceDiff(
         len(listing),
         sources,
@@ -70,15 +77,17 @@ def diff_sources(
 def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     ctx = db.create_run_ctx()
 
-    logger.info(
-        "RUN_STARTED",
-        message="Run started",
-        run_id=ctx.run_id,
-    )
+    logger.info("RUN_STARTED", message="Run started", run_id=ctx.run_id)
 
-    manifest = mirror.pull_listing()
-    diff = diff_sources(manifest, init_all=rebuild)
+    table = db_client.get_table(env.TABLE_NAME)
+
+    last_modified_marker = db_queries.get_last_modified_marker(table)
+    manifest = mirror.pull_listing(since=last_modified_marker.value)
+
+    diff = diff_sources(table, manifest, init_all=rebuild)
+
     pending = diff.pending
+
     if not pending:
         return complete_run(ctx, db.run_counts(diff, n_fetched=0, n_invalid=0))
 

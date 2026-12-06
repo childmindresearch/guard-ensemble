@@ -79,6 +79,26 @@ resource "aws_dynamodb_table" "main" {
     }
   }
 
+  global_secondary_index {
+    name            = "status-gsi"
+    projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "status"
+      key_type       = "HASH"
+    }
+
+    key_schema {
+      attribute_name = "item_kind"
+      key_type       = "RANGE"
+    }
+  }
+
+  attribute {
+    name = "status"
+    type = "S"
+  }
+
   deletion_protection_enabled = true
 
   point_in_time_recovery { enabled = true }

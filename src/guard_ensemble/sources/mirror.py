@@ -1,7 +1,7 @@
 # ruff: noqa: UP045
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional
 
 import boto3
@@ -208,7 +208,7 @@ def fetch_objects(
             entry = MirrorEntry(**data)
         except ValidationError as e:
             invalid += 1
-            logger.warning(
+            logger.error(
                 "MIRROR_VALIDATION_FAILED",
                 message="Object body failed validation",
                 errors=json.loads(e.json(include_url=False, include_input=False)),
@@ -283,7 +283,7 @@ def pull_listing(since: datetime | None = None) -> list[MirrorMetadata]:
         obj
         for page in paginator.paginate(Bucket=env.MIRROR_DATA_BUCKET)
         for obj in page.get("Contents", [])
-        if since is None or obj["LastModified"] > since
+        if since is None or obj["LastModified"] >= since - timedelta(minutes=10)
     ])
 
 

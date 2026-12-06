@@ -1,15 +1,37 @@
+# Singletons
+
+LAST_MODIFIED_MARKER_PK = "MARKER#last-modified"
+
+# Source Entities
+
 SOURCE_MIRROR_PK_PREFIX = "MIRROR_OBJECT#"
 SOURCE_CHATDROP_PK_PREFIX = "CHATDROP_OBJECT#"
 SOURCE_SK = "META"
+
+# Run Entities
+
 RUN_PK_PREFIX = "RUN#"
 RUN_SK_PREFIX = "STARTED_AT#"
+
+# Assessment Entities
+
 ASSESSMENT_PK_PREFIX = "PARTICIPANT#"
 ASSESSMENT_SK_PREFIX = "ENTRY#"
 
+# GSIs
+
+STATUS_GSI = "status-gsi"
 ENTRY_GSI = "entry-gsi"
 
+# Schema
+
 SCHEMA_VERSION = 1
+
+# Formatting
+
 DECIMAL_PLACES = 4
+
+# Queries
 
 BATCH_GET_MAX_KEYS = 100
 BATCH_GET_MAX_RETRIES = 6

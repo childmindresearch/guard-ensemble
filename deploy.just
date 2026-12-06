@@ -2,7 +2,7 @@ _prod-image:
     @terraform -chdir=terraform/environments/prod output -raw image_tag
 
 [arg("image-tag", long="image-tag")]
-pipeline image-tag="$(just -f {{source_file()}} _prod-image)":
+pipeline image-tag="$(just deploy _prod-image)":
     @terraform -chdir=terraform/environments/prod apply -var="image_tag={{ image-tag }}"
 
 build-api:
