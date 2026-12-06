@@ -1,6 +1,5 @@
 import traceback
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 
 import polars as pl
@@ -82,41 +81,37 @@ def run_safe_out(
     df: pl.DataFrame,
     id: str,
     timestamp: str,
-    out_dir: Path | None = None,
     validate: bool = True,
 ) -> ModelResult:
     guard_out = run_safe(guard, df, validate=validate)
     if _DISPATCH_CONFIG.save_raw_out:
         out_status = "success" if guard_out.success else "failure"
         out_stem = f"{timestamp}_ensemble-{id}_{guard}_{out_status}_out"
-        save_out_jsonl(guard_out.tagged_df, out_stem, out_dir)
+        save_out_jsonl(guard_out.tagged_df, out_stem)
     return guard_out
 
 
-def run_all(
-    df: pl.DataFrame, run_ctx: S.RunCtx, out_dir: Path | None = None
-) -> pl.DataFrame:
+def run_all(df: pl.DataFrame, run_ctx: S.RunCtx) -> pl.DataFrame:
     valid_df, invalid_df = guard.validate_df(df)
 
     id = run_ctx.run_id
     ts = run_ctx.started_at.strftime("%Y-%m-%dT%H-%M-%SZ")
 
-    if not invalid_df.is_empty():
+    if not invalid_df.is_empty() and _DISPATCH_CONFIG.save_raw_out:
         invalid_stem = f"{ts}_ensemble-{id}_pipeline_invalid"
-        save_out_jsonl(
-            invalid_df.with_columns(data_valid=pl.lit(False)), invalid_stem, out_dir
-        )
+        save_out_jsonl(invalid_df.with_columns(data_valid=pl.lit(False)), invalid_stem)
     if valid_df.is_empty():
         return valid_df
 
     combined_df = valid_df
     for model in MODEL_KEYS:
-        result = run_safe_out(model, valid_df, id, ts, out_dir, validate=False)
+        result = run_safe_out(model, valid_df, id, ts, validate=False)
         combined_df = combined_df.hstack(
             result.tagged_df.drop(valid_df.columns, strict=False)
         )
 
     combined_stem = f"{ts}_ensemble-{id}_pipeline_success"
-    save_out_jsonl(combined_df, combined_stem, out_dir)
+    if _DISPATCH_CONFIG.save_raw_out:
+        save_out_jsonl(combined_df, combined_stem)
 
     return combined_df

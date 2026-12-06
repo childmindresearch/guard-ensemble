@@ -7,7 +7,7 @@ from guard_ensemble_core.db import queries as db_queries
 import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
 import guard_ensemble.guards.model as guards
-from guard_ensemble import db, dispatch, logger, pipeline, util
+from guard_ensemble import db, derive, dispatch, logger, pipeline, util
 from guard_ensemble.llm import cache, catalog, runner, worker
 from guard_ensemble.sources import mirror
 
@@ -40,10 +40,10 @@ reload_modules()
 
 ## Benchmark Data --------------------------------------------------------------
 
-run_ctx = db.create_run_ctx()
+run_ctx = derive.create_run_ctx()
 
 labelled_df, _ = util.load_input_csv("data/labelled_clinician_inputs.csv")
-combined_df = dispatch.run_all(labelled_df, run_ctx, util.PACKAGE_DIR / "out")
+combined_df = dispatch.run_all(labelled_df, run_ctx)
 
 res = guards.run_llama_guard(labelled_df.head(100), validate=False)
 

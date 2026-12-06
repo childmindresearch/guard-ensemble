@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 import polars as pl
 from guard_ensemble_core.db import entities as S
-from guard_ensemble_core.types import DomainResult, Tier
+from guard_ensemble_core.types import DomainResult, GateScore, Tier
 
 from guard_ensemble.llm.catalog import Guard
 from guard_ensemble.sources import mirror
@@ -69,7 +69,7 @@ type GuardVerdict = LlamaGuard | ShieldGemma | GraniteGuardian | QwenGuard
 @dataclass(frozen=True)
 class DomainVerdict:
     results: Mapping[str, DomainResult]
-    gate_scores: Mapping[str, Mapping[str, Any]]
+    gate_scores: Mapping[str, GateScore]
     incomplete: bool
     errors: tuple[str, ...]
     tier: Tier
@@ -222,9 +222,11 @@ def _guards(row: Mapping[str, Any]) -> dict[Guard, GuardVerdict | None]:
 def _domain(row: Mapping[str, Any]) -> DomainVerdict | None:
     if not _ran(row, "domain") or row.get("entry_tier") is None:
         return None
+    results = row.get("domain_results") or {}
+    gate_scores = row.get("gate_scores") or {}
     return DomainVerdict(
-        results=row.get("domain_results") or {},
-        gate_scores=row.get("gate_scores") or {},
+        results={k: DomainResult.model_validate(v) for k, v in results.items()},
+        gate_scores={k: GateScore.model_validate(v) for k, v in gate_scores.items()},
         incomplete=bool(row.get("domain_incomplete")),
         errors=tuple(
             e for e in (row.get("custom_prompt_errors") or "").split(";") if e

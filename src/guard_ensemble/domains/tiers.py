@@ -49,7 +49,7 @@ def _escalate(
         if flag in all_flags:
             reasons.append(flag)
 
-    yellow_count = sum(1 for t in domain_tiers.values() if t == "yellow")
+    yellow_count = sum(1 for t in domain_tiers.values() if t == Tier.yellow)
     if yellow_count >= 2:
         reasons.append("multi_domain_yellow")
 

@@ -145,16 +145,15 @@ def guard_detail(a: Assessed) -> dict[str, dict[str, Any]]:
     return {g: _guard_detail(g, v) for g, v in a.guards.items()}
 
 
-def domain_detail(d: DomainVerdict) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
-    for name, result in d.results.items():
-        eff = domain_tier(result)
-        out[name] = {
-            **result,
-            "effective_tier": eff.name if eff is not None else None,
+def domain_detail(d: DomainVerdict) -> dict[str, S.AssessmentDomain]:
+    return {
+        name: S.AssessmentDomain.model_validate({
+            **result.model_dump(),
+            "effective_tier": domain_tier(result),
             "gate": d.gate_scores.get(name),
-        }
-    return out
+        })
+        for name, result in d.results.items()
+    }
 
 
 def to_assessment(e: Entry, run_ctx: S.RunCtx, research_id: int) -> S.Assessment | None:

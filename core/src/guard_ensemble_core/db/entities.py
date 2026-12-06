@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from guard_ensemble_core import util
 from guard_ensemble_core.db import config as db_config
-from guard_ensemble_core.types import Tier
+from guard_ensemble_core.types import DomainResult, GateScore, Tier
 
 type DispatchStatus = Literal["success", "incomplete", "failed"]
 
@@ -100,10 +100,9 @@ def assessment_sk(entry_date: datetime, entry_id: int) -> str:
 type AssessmentStatus = Literal["complete", "partial", "superseded"]
 
 
-class AssessmentDomain(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    confidence: float | None = None
+class AssessmentDomain(DomainResult):
+    effective_tier: Tier | None
+    gate: GateScore | None
 
 
 class Assessment(BaseModel):

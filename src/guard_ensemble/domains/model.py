@@ -6,7 +6,13 @@ from typing import Any, TypedDict
 
 import polars as pl
 import structlog
-from guard_ensemble_core.types import TIER_UNKNOWN, TIERS, DomainResult
+from guard_ensemble_core.types import (
+    TIER_UNKNOWN,
+    TIERS,
+    DomainResult,
+    GateScore,
+    RatedTier,
+)
 
 from guard_ensemble.domains.config import (
     ESCALATION_FLAGS,
@@ -19,7 +25,7 @@ from guard_ensemble.domains.config import (
     TEMPERATURE,
     TIMING_VOCABULARY,
 )
-from guard_ensemble.domains.post_process import with_entry_tier
+from guard_ensemble.domains.post_process import ENTRY_TIER_SCHEMA, entry_tier
 from guard_ensemble.domains.prompts import DomainPrompts, render
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
@@ -138,11 +144,6 @@ def chunked(items: list, size: int) -> list[list]:
     return [items[start : start + size] for start in range(0, len(items), size)]
 
 
-class GateScore(TypedDict):
-    tier_probs: dict[str, float]
-    tier_mass: float
-
-
 type GateScores = dict[str, GateScore]
 
 
@@ -164,7 +165,7 @@ def run_gate(
     for key, domain_completions in zip(keys, chunked(completions, len(rows))):
         for index, completion in enumerate(domain_completions):
             probs, mass = gate_distribution(completion)
-            row_scores[index][key] = {"tier_probs": probs, "tier_mass": mass}
+            row_scores[index][key] = GateScore(tier_probs=probs, tier_mass=mass)
             if gate_passes(probs, mass):
                 to_rate[key].append(index)
     return row_scores, to_rate
@@ -173,13 +174,22 @@ def run_gate(
 ## Rating stage
 
 
-def parse_rating(
-    text: str, criterion_tiers: dict[str, str]
-) -> tuple[DomainResult, list[str]]:
+class Rating(TypedDict):
+    """The fields the model wrote, after parsing. ``DomainResult`` minus the
+    probabilities."""
+
+    tier: RatedTier
+    timing: str | None
+    flags: list[str]
+    criterion: str | None
+    quotes: list[str]
+
+
+def parse_rating(text: str, criterion_tiers: dict[str, str]) -> tuple[Rating, list[str]]:
     try:
         rating = json.loads(text)
     except ValueError as exc:
-        unknown = {
+        unknown: Rating = {
             "tier": TIER_UNKNOWN,
             "timing": None,
             "flags": [],
@@ -203,7 +213,7 @@ def parse_rating(
             f"but criterion {criterion_name!r} is {criterion_tier}"
         )
     quotes = [quote for quote in rating.get("quotes", []) if quote]
-    fields = {
+    fields: Rating = {
         "tier": model_tier,
         "timing": rating.get("timing"),
         "flags": rating.get("flags", []),
@@ -218,27 +228,31 @@ def rated_result(
 ) -> tuple[DomainResult, list[str]]:
     fields, errors = parse_rating(completion["text"], criterion_tiers)
     probs = rating_distribution(completion)
-    result = {
-        **fields,
-        "tier_probs": probs,
-        "confidence": probs.get(fields["tier"]),
-        "scored": True,
-    }
+    result = DomainResult(
+        tier=fields["tier"],
+        tier_probs=probs,
+        confidence=probs.get(fields["tier"]),
+        scored=True,
+        timing=fields["timing"],
+        flags=fields["flags"],
+        criterion=fields["criterion"],
+        quotes=fields["quotes"],
+    )
     return result, errors
 
 
 def unscored_result(gate_score: GateScore) -> DomainResult:
-    probs = gate_score["tier_probs"]
-    return {
-        "tier": "green",
-        "tier_probs": probs,
-        "confidence": probs.get("green"),
-        "timing": None,
-        "flags": [],
-        "criterion": None,
-        "quotes": [],
-        "scored": False,
-    }
+    probs = gate_score.tier_probs
+    return DomainResult(
+        tier="green",
+        tier_probs=probs,
+        confidence=probs.get("green"),
+        scored=False,
+        timing=None,
+        flags=[],
+        criterion=None,
+        quotes=[],
+    )
 
 
 def run_rating(
@@ -246,7 +260,7 @@ def run_rating(
     prompts: DomainPrompts,
     to_rate: dict[str, list[int]],
 ) -> tuple[list[dict[str, DomainResult]], list[dict], list[list[str]]]:
-    rated: list[dict] = [{} for _ in rows]
+    rated: list[dict[str, DomainResult]] = [{} for _ in rows]
     raw: list[dict] = [{} for _ in rows]
     errors: list[list[str]] = [[] for _ in rows]
     for key, prompt in prompts.items():
@@ -290,29 +304,38 @@ def run(
         duration_s=time.monotonic() - started,
     )
 
-    results = [
+    results: list[dict[str, DomainResult]] = [
         {
-            key: rated[index].get(key) or unscored_result(scores[index][key])
+            key: rated[index][key]
+            if key in rated[index]
+            else unscored_result(scores[index][key])
             for key in prompts
         }
         for index in range(len(rows))
     ]
     incomplete = [
-        any(result["tier"] == TIER_UNKNOWN for result in row.values())
+        any(result.tier == TIER_UNKNOWN for result in row.values())
         for row in results
     ]
     cp_errors = [";".join(row) for row in errors]
+    tiers = [
+        entry_tier(row_results, row_incomplete, row.get("age"))
+        for row, row_results, row_incomplete in zip(rows, results, incomplete)
+    ]
 
     raw_keys = sorted({k for d in raw for k in d})
     raw_dtype = pl.Struct({k: pl.String for k in raw_keys})
 
+    def dumped(rows_: list[dict[str, GateScore]] | list[dict[str, DomainResult]]):
+        return [{k: v.model_dump() for k, v in row_.items()} for row_ in rows_]
+
     out = df.with_columns(
-        pl.Series(scores).alias("gate_scores"),
-        pl.Series(results).alias("domain_results"),
+        pl.Series(dumped(scores)).alias("gate_scores"),
+        pl.Series(dumped(results)).alias("domain_results"),
         pl.Series(incomplete).alias("domain_incomplete"),
         pl.Series(cp_errors).alias("custom_prompt_errors"),
         pl.Series(raw, dtype=raw_dtype).alias("domain_raw"),
         pl.lit(True).alias("domain_success"),
-    )
+    ).hstack(pl.from_dicts(tiers, schema=ENTRY_TIER_SCHEMA))
 
-    return with_entry_tier(out), df.clone().clear()
+    return out, df.clone().clear()

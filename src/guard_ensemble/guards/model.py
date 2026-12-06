@@ -7,13 +7,10 @@ import structlog
 from guard_ensemble.guards.profiles import SHIELDGEMMA_POLICIES
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
-from guard_ensemble.util import PACKAGE_DIR
 
 logger = structlog.stdlib.get_logger()
 
 type Outs = list[list[str]]
-
-OUT = PACKAGE_DIR / "out"
 
 ## Validation
 

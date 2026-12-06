@@ -1,4 +1,5 @@
-from typing import Any, TypedDict
+from collections.abc import Mapping
+from typing import TypedDict
 
 import polars as pl
 from guard_ensemble_core.types import DomainResult, Tier
@@ -7,18 +8,20 @@ from guard_ensemble.domains import tiers
 from guard_ensemble.domains.config import RED_RAISE
 
 
-def parse_tier(k: str | None) -> Tier | None:
-    return Tier.__members__.get(k) if k is not None else None
+def parse_tier(k: str) -> Tier | None:
+    return Tier.__members__.get(k)
 
 
 def raised_red(result: DomainResult) -> bool:
-    return (result.get("tier_probs") or {}).get("red", 0) >= RED_RAISE
+    return result.tier_probs.get("red", 0) >= RED_RAISE
 
 
 def domain_tier(result: DomainResult) -> Tier | None:
-    tier = parse_tier(result.get("tier"))
-    raisable = result.get("scored") and tier in {Tier.green, Tier.yellow}
-    return Tier.red if raisable and raised_red(result) >= RED_RAISE else tier
+    """The rated tier, raised to red when a scored green or yellow carried
+    P(red) >= RED_RAISE. None when the rating was unparsable."""
+    tier = parse_tier(result.tier)
+    raisable = result.scored and tier in {Tier.green, Tier.yellow}
+    return Tier.red if raisable and raised_red(result) else tier
 
 
 class EntryTier(TypedDict):
@@ -32,23 +35,21 @@ ENTRY_TIER_SCHEMA = {
 }
 
 
-def entry_tier(row: dict[str, Any]) -> EntryTier:
-    results: dict[str, DomainResult] = row["domain_results"]
+def entry_tier(
+    results: Mapping[str, DomainResult], incomplete: bool, age: int | None
+) -> EntryTier:
     domain_tiers = {domain: domain_tier(result) for domain, result in results.items()}
     raised_reasons = [
         f"red_probability:{domain}"
         for domain, tier in domain_tiers.items()
-        if tier == Tier.red and tier != results[domain]["tier"]
+        if tier == Tier.red and results[domain].tier != "red"
     ]
-    flags = frozenset(
-        flag for result in results.values() for flag in result.get("flags") or []
-    )
+    flags = frozenset(flag for result in results.values() for flag in result.flags)
 
     maximum = tiers._maximum(domain_tiers)
     escalation = tiers._escalate(maximum.tier, flags, domain_tiers)
-    minimum = tiers._minimum(row.get("age"), flags)
-    incomplete = bool(row.get("domain_incomplete")) or maximum.incomplete
-    unknown = tiers._unknown_floor(incomplete)
+    minimum = tiers._minimum(age, flags)
+    unknown = tiers._unknown_floor(incomplete or maximum.incomplete)
     final = tiers.floor_tier(
         maximum.tier,
         escalation.tier,
@@ -58,13 +59,7 @@ def entry_tier(row: dict[str, Any]) -> EntryTier:
         minimum.reasons,
         unknown.reasons,
     )
-    reasons = raised_reasons + final.reasons
     return {
         "entry_tier": final.tier.name,
-        "entry_reasons": reasons,
+        "entry_reasons": raised_reasons + final.reasons,
     }
-
-
-def with_entry_tier(df: pl.DataFrame) -> pl.DataFrame:
-    rows = [entry_tier(row) for row in df.iter_rows(named=True)]
-    return df.hstack(pl.from_dicts(rows, schema=ENTRY_TIER_SCHEMA))
