@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.types import Tier
 
+from guard_ensemble import env
 from guard_ensemble.domains.post_process import domain_tier
 from guard_ensemble.entry import (
     Assessed,
@@ -262,3 +263,18 @@ def run_counts(
         guard_failures=guard_failures(entries),
         domain_failed=domain_failed(entries),
     )
+
+
+def create_run_ctx() -> S.RunCtx:
+    return S.RunCtx(
+        pipeline_version=env.pipeline_version(),
+        prompts_version=env.prompts_version(),
+    )
+
+
+def to_run(run_ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
+    return S.Run.model_validate({
+        **run_ctx.model_dump(),
+        "finished_at": datetime.now(UTC),
+        **counts.model_dump(),
+    })

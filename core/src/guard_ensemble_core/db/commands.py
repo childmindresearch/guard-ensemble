@@ -1,19 +1,11 @@
-import hashlib
-import os
-import subprocess
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from botocore.exceptions import ClientError
+
 from guard_ensemble_core import util
-from guard_ensemble_core.db import client as db_client
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.db import lib as db_lib
-
-from guard_ensemble import env
-from guard_ensemble.domains.config import PROMPTS_DIR
 
 if TYPE_CHECKING:
     from types_boto3_dynamodb.service_resource import Table
@@ -21,79 +13,10 @@ if TYPE_CHECKING:
 logger = structlog.stdlib.get_logger()
 
 
-## Versions
+## Sources
 
 
-def pipeline_version() -> str:
-    if v := os.getenv("GUARD_ENSEMBLE_VERSION"):
-        return v
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-    except OSError, subprocess.CalledProcessError:
-        return "unknown"
-
-
-def prompts_version(prompts_dir: Path = PROMPTS_DIR) -> str:
-    h = hashlib.sha256()
-    for path in sorted(p for p in prompts_dir.rglob("*") if p.is_file()):
-        rel = path.relative_to(prompts_dir)
-        if rel.parts[0] == "kev":
-            continue
-        h.update(str(rel).encode())
-        h.update(b"\0")
-        h.update(path.read_bytes())
-    return f"sha256:{h.hexdigest()}"
-
-
-## Run Item
-
-
-def create_run_ctx(artifact_uri: str | None = None) -> S.RunCtx:
-    return S.RunCtx(
-        pipeline_version="dev-alpha-0",
-        prompts_version=prompts_version(),
-        artifact_uri=artifact_uri,
-    )
-
-
-def to_run(run_ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
-    return S.Run.model_validate({
-        **run_ctx.model_dump(),
-        "finished_at": datetime.now(UTC),
-        **counts.model_dump(),
-    })
-
-
-def put_run(run: S.Run, table: Table | None = None) -> None:
-    table = table or db_client.get_table(env.TABLE_NAME)
-    table.put_item(
-        Item=db_lib.unpack_entity(
-            run, db_lib.run_key(run.run_id, run.started_at), item_kind="run"
-        )
-    )
-
-    logger.info(
-        "DB_PUT_COMPLETED",
-        message="Entity recorded to database",
-        model="Run",
-        id=run.run_id,
-        started_at=util.iso_utc(run.started_at),
-    )
-
-
-## Source Items
-
-
-def put_sources(
-    sources: list[S.Source], table: Table | None = None, overwrite: bool = False
-) -> int:
-    table = table or db_client.get_table(env.TABLE_NAME)
-
+def put_sources(table: Table, sources: list[S.Source], overwrite: bool = False) -> int:
     written = 0
     for src in sources:
         kwargs: dict[str, Any] = {}
@@ -138,8 +61,7 @@ def put_sources(
 ## Assessment Items
 
 
-def put_assessments(entities: list[S.Assessment], table: Table | None = None) -> int:
-    table = table or db_client.get_table(env.TABLE_NAME)
+def put_assessments(table: Table, entities: list[S.Assessment]) -> int:
     n = 0
     for a in entities:
         try:
@@ -171,6 +93,25 @@ def put_assessments(entities: list[S.Assessment], table: Table | None = None) ->
     )
 
     return n
+
+
+## Runs
+
+
+def put_run(table: Table, run: S.Run) -> None:
+    table.put_item(
+        Item=db_lib.unpack_entity(
+            run, db_lib.run_key(run.run_id, run.started_at), item_kind="run"
+        )
+    )
+
+    logger.info(
+        "DB_PUT_COMPLETED",
+        message="Entity recorded to database",
+        model="Run",
+        id=run.run_id,
+        started_at=util.iso_utc(run.started_at),
+    )
 
 
 ## Supersede Assessments (TBD)

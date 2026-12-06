@@ -5,10 +5,11 @@ from typing import TYPE_CHECKING
 
 import structlog
 from guard_ensemble_core.db import client as db_client
+from guard_ensemble_core.db import commands as db_commands
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.db import queries as db_queries
 
-from guard_ensemble import db, derive, dispatch, env
+from guard_ensemble import derive, dispatch, env
 from guard_ensemble import entry as E
 from guard_ensemble.entry import Entry, Fetched, State
 from guard_ensemble.sources import mirror
@@ -75,9 +76,9 @@ def fetch(
 ## Run
 
 
-def complete_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
-    run_record = db.to_run(ctx, counts)
-    db.put_run(run_record)
+def complete_run(table: Table, ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
+    run_record = derive.to_run(ctx, counts)
+    db_commands.put_run(table, run_record)
 
     logger.info(
         "RUN_COMPLETED",
@@ -90,7 +91,7 @@ def complete_run(ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
 
 
 def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
-    ctx = db.create_run_ctx()
+    ctx = derive.create_run_ctx()
 
     logger.info("RUN_STARTED", message="Run started", run_id=ctx.run_id)
 
@@ -102,7 +103,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     entries = list_entries(table, listing, init_all=rebuild)
 
     if not any(e.pending for e in entries):
-        return complete_run(ctx, derive.run_counts(entries))
+        return complete_run(table, ctx, derive.run_counts(entries))
 
     entries = fetch(entries, env.MIRROR_RESEARCH_ID)
 
@@ -111,13 +112,15 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
         entries = E.assess(entries, combined_df)
 
     now = datetime.now(UTC)
-    assessments = derive.assessments(entries, ctx, env.MIRROR_RESEARCH_ID)
     sources = derive.sources(entries, ctx, now)
+    db_commands.put_sources(table, sources, overwrite=rebuild)
 
-    n_written = db.put_assessments(assessments)
-    db.put_sources(sources, overwrite=rebuild)
+    assessments = derive.assessments(entries, ctx, env.MIRROR_RESEARCH_ID)
+    n_written = db_commands.put_assessments(table, assessments)
 
-    run_record = complete_run(ctx, derive.run_counts(entries, n_written=n_written))
+    run_record = complete_run(
+        table, ctx, derive.run_counts(entries, n_written=n_written)
+    )
 
     if derive.domain_failed(entries):
         logger.critical(

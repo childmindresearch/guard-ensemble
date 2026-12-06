@@ -63,7 +63,6 @@ class RunCtx(BaseModel):
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     pipeline_version: str
     prompts_version: str
-    artifact_uri: str | None = None
 
 
 class RunCounts(BaseModel):
