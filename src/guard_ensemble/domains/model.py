@@ -285,7 +285,10 @@ def run(
     df: pl.DataFrame, prompts: DomainPrompts, validate=False
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     if validate:
-        print("WARN: Domain model input validation is TBD")
+        logger.warning(
+            "DOMAIN_VALIDATION_SKIPPED",
+            message="Domain model input validation is TBD",
+        )
 
     rows = df.to_dicts()
 

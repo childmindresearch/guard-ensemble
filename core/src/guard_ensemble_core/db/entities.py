@@ -1,12 +1,12 @@
 from datetime import UTC, datetime
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from guard_ensemble_core import util
 from guard_ensemble_core.db import config as db_config
-from guard_ensemble_core.types import DomainResult, GateScore, Tier
+from guard_ensemble_core.types import DomainResult, GateScore, GuardVerdicts, Tier
 
 type DispatchStatus = Literal["success", "incomplete", "failed"]
 
@@ -101,8 +101,8 @@ type AssessmentStatus = Literal["complete", "partial", "superseded"]
 
 
 class AssessmentDomain(DomainResult):
-    effective_tier: Tier | None
-    gate: GateScore | None
+    effective_tier: Tier | None = None
+    gate: GateScore | None = None
 
 
 class Assessment(BaseModel):
@@ -138,7 +138,7 @@ class Assessment(BaseModel):
     prompts_version: str
 
     # Detail
-    guards: dict[str, dict[str, Any]]
+    guards: GuardVerdicts
     domains: dict[str, AssessmentDomain] = Field(default_factory=dict)
     domain_incomplete: bool
     domain_errors: list[str]

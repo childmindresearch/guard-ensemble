@@ -33,11 +33,14 @@ import os
 
 os.environ.setdefault("GUARD_ENSEMBLE_WORKER_LOG", "stderr")
 
+import structlog
 import tyro
 
 from guard_ensemble import logger
 from guard_ensemble.llm import cache, catalog, runner
 from guard_ensemble.llm.catalog import MODEL_KEYS, LoadFormat, Model
+
+log = structlog.stdlib.get_logger()
 
 
 def main(
@@ -54,12 +57,14 @@ def main(
     if bucket is not None and catalog.load_format() == "tensorizer":
         cache.sync_models(bucket)
     for model in models:
-        print(f"{model}: loading", flush=True)
-        runner.load(model)
+        with structlog.contextvars.bound_contextvars(model=model):
+            runner.load(model)
     runner.stop()
     if bucket is None:
-        print(
-            f"compile cache built under {cache.COMPILE_CACHE_DIR}; no bucket, skipping upload"
+        log.info(
+            "COMPILE_CACHE_BUILT",
+            message="Compile cache built; no bucket, skipping upload",
+            cache_dir=str(cache.COMPILE_CACHE_DIR),
         )
         return
     cache.push(bucket)

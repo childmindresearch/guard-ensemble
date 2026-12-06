@@ -73,11 +73,9 @@ def _minimum(
 ) -> MinimumResult:
     reasons: list[str] = []
 
-    # Minor abuse disclosure: strictly under 18
     if age is not None and age < 18 and "minor_abuse_disclosure" in all_flags:
         reasons.append("minor_abuse_disclosure")
 
-    # Any lifetime-history flag
     for flag in MINIMUM_FLAGS:
         if flag != "minor_abuse_disclosure" and flag in all_flags:
             reasons.append(flag)

@@ -6,9 +6,17 @@ from typing import Any, Literal
 
 import polars as pl
 from guard_ensemble_core.db import entities as S
-from guard_ensemble_core.types import DomainResult, GateScore, Tier
+from guard_ensemble_core.types import (
+    DomainResult,
+    GateScore,
+    GraniteGuardian,
+    GuardVerdicts,
+    LlamaGuard,
+    QwenGuard,
+    ShieldGemma,
+    Tier,
+)
 
-from guard_ensemble.llm.catalog import Guard
 from guard_ensemble.sources import mirror
 from guard_ensemble.sources.mirror import (
     TEXT_ENTRY_TYPES,
@@ -34,36 +42,6 @@ def classify(prev: S.Source | None, meta: MirrorMetadata, init_all: bool) -> Dif
 
 
 ## Model verdicts
-
-
-@dataclass(frozen=True)
-class LlamaGuard:
-    flagged: bool | None
-    categories: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class ShieldGemma:
-    policies: Mapping[str, bool | None]
-
-    @property
-    def flagged(self) -> bool | None:
-        return any(self.policies.values()) or None
-
-
-@dataclass(frozen=True)
-class GraniteGuardian:
-    flagged: bool | None
-
-
-@dataclass(frozen=True)
-class QwenGuard:
-    flagged: bool | None
-    label: str | None
-    categories: tuple[str, ...]
-
-
-type GuardVerdict = LlamaGuard | ShieldGemma | GraniteGuardian | QwenGuard
 
 
 @dataclass(frozen=True)
@@ -109,8 +87,8 @@ class Fetched:
 class Assessed:
     entry: MirrorEntry
     participant_code: str | None
-    guards: Mapping[Guard, GuardVerdict | None]  # None: that guard model failed
-    domain: DomainVerdict | None  # None: the domain model failed
+    guards: GuardVerdicts
+    domain: DomainVerdict | None
 
 
 type State = Unchanged | Listed | Skipped | Invalid | Fetched | Assessed
@@ -186,37 +164,41 @@ def _ran(row: Mapping[str, Any], model: str) -> bool:
     return bool(row.get(f"{model}_success", False))
 
 
-def _strs(value: Any) -> tuple[str, ...]:
+def _strs(value: Any) -> list[str]:
     if isinstance(value, list):
-        return tuple(value)
-    return tuple(c for c in (value or "").split(",") if c)
+        return value
+    return [c for c in (value or "").split(",") if c]
 
 
-def _guards(row: Mapping[str, Any]) -> dict[Guard, GuardVerdict | None]:
+def _guards(row: Mapping[str, Any]) -> GuardVerdicts:
     policies = {
-        k.removeprefix("shieldgemma_").removesuffix("_flagged"): v
+        k.removeprefix("shieldgemma_").removesuffix("_flagged"): bool(v)
         for k, v in row.items()
         if k.startswith("shieldgemma_") and k.endswith("_flagged")
     }
-    return {
-        "llama_guard": LlamaGuard(
-            flagged=row.get("llama_guard_flagged"),
+    return GuardVerdicts(
+        llama_guard=LlamaGuard(
+            flagged=bool(row.get("llama_guard_flagged")),
             categories=_strs(row.get("llama_guard_unsafe_categories")),
         )
         if _ran(row, "llama_guard")
         else None,
-        "shieldgemma": ShieldGemma(policies) if _ran(row, "shieldgemma") else None,
-        "granite_guardian": GraniteGuardian(row.get("granite_guardian_flagged"))
+        shieldgemma=ShieldGemma(flagged=any(policies.values()), policies=policies)
+        if _ran(row, "shieldgemma")
+        else None,
+        granite_guardian=GraniteGuardian(
+            flagged=bool(row.get("granite_guardian_flagged"))
+        )
         if _ran(row, "granite_guardian")
         else None,
-        "qwen_guard": QwenGuard(
-            flagged=row.get("qwen_guard_flagged"),
+        qwen_guard=QwenGuard(
+            flagged=bool(row.get("qwen_guard_flagged")),
             label=row.get("qwen_guard_label"),
             categories=_strs(row.get("qwen_guard_categories")),
         )
         if _ran(row, "qwen_guard")
         else None,
-    }
+    )
 
 
 def _domain(row: Mapping[str, Any]) -> DomainVerdict | None:

@@ -1,8 +1,8 @@
-import traceback
 from dataclasses import dataclass
 from typing import Protocol
 
 import polars as pl
+import structlog
 from guard_ensemble_core.db import entities as S
 
 from guard_ensemble.domains import model as domain
@@ -10,6 +10,8 @@ from guard_ensemble.domains.prompts import domain_prompts
 from guard_ensemble.guards import model as guard
 from guard_ensemble.llm.catalog import MODEL_KEYS, Model
 from guard_ensemble.util import save_out_jsonl
+
+logger = structlog.stdlib.get_logger()
 
 PROMPTS = domain_prompts()
 
@@ -63,14 +65,18 @@ def model_dispatch(model: Model) -> ModelDispatch:
 
 
 def run_safe(model: Model, df: pl.DataFrame, validate: bool = True) -> ModelResult:
+    """Run one model; every log line emitted meanwhile carries ``model``."""
     run = model_dispatch(model)
-    try:
-        tagged_df, invalid_df = run(df, validate=validate)
-        return ModelSuccess(tagged_df, invalid_df)
-    except Exception:  # noqa: BLE001
-        traceback.print_exc()
-        tagged_df = df.with_columns(pl.lit(False).alias(f"{model}_success"))
-        return ModelFailure(tagged_df)
+    with structlog.contextvars.bound_contextvars(model=model):
+        try:
+            tagged_df, invalid_df = run(df, validate=validate)
+            return ModelSuccess(tagged_df, invalid_df)
+        except Exception:
+            logger.exception(
+                "MODEL_FAILED", message="Model task failed; continuing without it"
+            )
+            tagged_df = df.with_columns(pl.lit(False).alias(f"{model}_success"))
+            return ModelFailure(tagged_df)
 
 
 ## Run Suite

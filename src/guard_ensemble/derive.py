@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from typing import Any
 
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.types import Tier
@@ -11,25 +10,18 @@ from guard_ensemble.entry import (
     DomainVerdict,
     Entry,
     Fetched,
-    GraniteGuardian,
-    GuardVerdict,
     Invalid,
     Listed,
-    LlamaGuard,
-    QwenGuard,
-    ShieldGemma,
     Skipped,
     Unchanged,
 )
-from guard_ensemble.guards.profiles import SHIELDGEMMA_POLICIES
-from guard_ensemble.llm.catalog import Guard
 from guard_ensemble.sources.mirror import MirrorEntry
 
 ## Completion
 
 
 def completion(a: Assessed) -> S.DispatchStatus:
-    ran = [*(g is not None for g in a.guards.values()), a.domain is not None]
+    ran = [*(v is not None for _, v in a.guards.items()), a.domain is not None]
     if all(ran):
         return "success"
     if any(ran):
@@ -116,35 +108,6 @@ def to_source(e: Entry, run_ctx: S.RunCtx, now: datetime) -> S.Source | None:
 ## Assessment
 
 
-def _guard_detail(guard: Guard, v: GuardVerdict | None) -> dict[str, Any]:
-    base: dict[str, Any] = {
-        "success": v is not None,
-        "flagged": v.flagged if v is not None else None,
-    }
-    match guard:
-        case "llama_guard":
-            cats = list(v.categories) if isinstance(v, LlamaGuard) else []
-            return {**base, "categories": cats}
-        case "shieldgemma":
-            policies = (
-                dict(v.policies)
-                if isinstance(v, ShieldGemma)
-                else dict.fromkeys(SHIELDGEMMA_POLICIES)
-            )
-            return {**base, "policies": policies}
-        case "granite_guardian":
-            assert v is None or isinstance(v, GraniteGuardian)
-            return base
-        case "qwen_guard":
-            label = v.label if isinstance(v, QwenGuard) else None
-            cats = list(v.categories) if isinstance(v, QwenGuard) else []
-            return {**base, "label": label, "categories": cats}
-
-
-def guard_detail(a: Assessed) -> dict[str, dict[str, Any]]:
-    return {g: _guard_detail(g, v) for g, v in a.guards.items()}
-
-
 def domain_detail(d: DomainVerdict) -> dict[str, S.AssessmentDomain]:
     return {
         name: S.AssessmentDomain.model_validate({
@@ -180,15 +143,13 @@ def to_assessment(e: Entry, run_ctx: S.RunCtx, research_id: int) -> S.Assessment
         mirror_flags=flags,
         entry_tier=tier,
         entry_reasons=list(reasons),
-        any_guard_flagged=any(
-            bool(g.flagged) for g in a.guards.values() if g is not None
-        ),
+        any_guard_flagged=any(v.flagged for _, v in a.guards.items() if v is not None),
         status=assessment_status(a),
         run_id=run_ctx.run_id,
         assessed_at=run_ctx.started_at,
         pipeline_version=run_ctx.pipeline_version,
         prompts_version=run_ctx.prompts_version,
-        guards=guard_detail(a),
+        guards=a.guards,
         domains=domain_detail(d),
         domain_incomplete=d.incomplete,
         domain_errors=list(d.errors),
@@ -226,7 +187,7 @@ def _assessed(entries: list[Entry]) -> list[Assessed]:
 
 
 def guard_failures(entries: list[Entry]) -> list[str]:
-    failed = {g for a in _assessed(entries) for g, v in a.guards.items() if v is None}
+    failed = {name for a in _assessed(entries) for name, v in a.guards.items() if v is None}
     return sorted(failed)
 
 

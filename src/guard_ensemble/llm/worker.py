@@ -6,9 +6,11 @@ import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from guard_ensemble import logger
 from guard_ensemble.llm.catalog import MODEL_KEYS, Model, loader_kwargs, model_config
 
 os.environ["VLLM_USE_FASTOKENS"] = "1"
+os.environ.setdefault("VLLM_CONFIGURE_LOGGING", "0")
 
 
 if TYPE_CHECKING:
@@ -94,4 +96,5 @@ if __name__ == "__main__":
     model = sys.argv[1]
     if model not in MODEL_KEYS:
         raise ValueError(f"Unsupported model: {model}")
+    logger.configure_logging(model=model)
     serve(model)

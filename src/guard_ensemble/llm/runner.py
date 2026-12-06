@@ -11,8 +11,12 @@ import time
 from pathlib import Path
 from typing import IO, Any
 
+import structlog
+
 from guard_ensemble.llm.catalog import Model
 from guard_ensemble.util import PACKAGE_DIR
+
+logger = structlog.stdlib.get_logger()
 
 LOG_DIR = PACKAGE_DIR / "logs"
 PIDFILE = Path("/tmp/guard-ensemble-worker.pid")
@@ -57,11 +61,19 @@ def load(model: Model) -> None:
     )
     _model = model
     PIDFILE.write_text(str(_proc.pid))
+    started = time.monotonic()
+    logger.info("MODEL_LOADING", message="Starting model worker", model=model)
     try:
         _recv()
     except BaseException:
         stop()
         raise
+    logger.info(
+        "MODEL_LOADED",
+        message="Model worker ready",
+        model=model,
+        duration_s=time.monotonic() - started,
+    )
 
 
 def chat(
