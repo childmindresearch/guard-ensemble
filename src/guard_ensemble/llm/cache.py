@@ -31,11 +31,6 @@ log = structlog.stdlib.get_logger()
 
 
 def sync_models(bucket: str) -> None:
-    """Mirror the HF checkpoint directories from the model cache bucket.
-
-    vLLM always needs the config and tokenizer files on disk. In tensorizer
-    mode the weights are streamed from S3 instead, so the shards are skipped.
-    """
     exclude = (
         ["--exclude", "*.safetensors"] if catalog.load_format() == "tensorizer" else []
     )
@@ -56,7 +51,6 @@ def prefix(bucket: str) -> str:
 
 
 def pull(bucket: str) -> bool:
-    """Populate the local cache from S3; a miss is logged, not raised."""
     COMPILE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     src = prefix(bucket)
     result = subprocess.run(
@@ -71,7 +65,6 @@ def pull(bucket: str) -> bool:
 
 
 def push(bucket: str) -> None:
-    """Upload the local cache to S3 (devbox only; the pipeline role is read-only)."""
     dst = prefix(bucket)
     subprocess.run(
         ["s5cmd", "--log", "error", "sync", f"{COMPILE_CACHE_DIR}/", dst],

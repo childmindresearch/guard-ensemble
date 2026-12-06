@@ -172,10 +172,31 @@ def parse_listing(objs: list[ObjectTypeDef]) -> list[MirrorMetadata]:
     ]
 
 
+TEXT_ENTRY_TYPES = frozenset({"Written", "Guided"})
+
+
 def entry_in_study(entry: MirrorEntry):
     return env.MIRROR_RESEARCH_ID in [
         r.research_id for r in entry.user.user_research or []
     ]
+
+
+def fetch_entry(
+    s3_client: S3Client, meta: MirrorMetadata, *, bucket: str = env.MIRROR_DATA_BUCKET
+) -> MirrorEntry | None:
+    resp = s3_client.get_object(Bucket=bucket, Key=meta.key)
+    data = json.loads(resp["Body"].read().decode("utf-8"))
+    try:
+        return MirrorEntry(**data)
+    except ValidationError as e:
+        logger.error(
+            "MIRROR_VALIDATION_FAILED",
+            message="Object body failed validation",
+            errors=json.loads(e.json(include_url=False, include_input=False)),
+            key=meta.key,
+            etag=meta.etag,
+        )
+        return None
 
 
 def fetch_objects(
@@ -192,35 +213,16 @@ def fetch_objects(
 
     objects = []
     for meta in listing:
-        if meta.entry_type not in {"Written", "Guided"}:
+        if meta.entry_type not in TEXT_ENTRY_TYPES:
             skipped += 1
             continue
 
-        object_key = meta.key
-        resp = s3_client.get_object(Bucket=bucket, Key=object_key)
-
-        body = resp["Body"].read().decode("utf-8")
-        data = json.loads(body)
-
-        entry: MirrorEntry
-
-        try:
-            entry = MirrorEntry(**data)
-        except ValidationError as e:
+        entry = fetch_entry(s3_client, meta, bucket=bucket)
+        if entry is None:
             invalid += 1
-            logger.error(
-                "MIRROR_VALIDATION_FAILED",
-                message="Object body failed validation",
-                errors=json.loads(e.json(include_url=False, include_input=False)),
-                key=meta.key,
-                etag=meta.etag,
-            )
             continue
 
-        in_study = entry_in_study(entry)
-        has_text = data.get("entry_type") in {"Written", "Guided"}
-
-        if in_study and has_text:
+        if entry_in_study(entry):
             objects.append(MirrorObject(meta=meta, entry=entry))
 
             if limit and (curr_len + len(objects)) >= limit:

@@ -39,7 +39,7 @@ reload_modules()
 run_ctx = db.create_run_ctx()
 
 labelled_df, _ = util.load_input_csv("data/labelled_clinician_inputs.csv")
-labelled_res = dispatch.run_all(
+combined_df = dispatch.run_all(
     labelled_df, run_ctx, util.PACKAGE_DIR / "out" / "dispatch"
 )
 

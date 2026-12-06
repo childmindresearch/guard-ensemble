@@ -84,8 +84,6 @@ def rating_schema(criterion_tiers: dict[str, str]) -> dict:
 
 
 def tier_distribution(step: dict[str, float]) -> tuple[dict[str, float], float]:
-    """At one step: the probability of each tier word, renormalised over the
-    three, and the total probability the step put on tier words at all."""
     mass_per_tier = dict.fromkeys(TIERS, 0.0)
     for token, logprob in step.items():
         word = token.strip().strip(':"').strip().lower()
@@ -105,7 +103,6 @@ def first_tier_distribution(steps: list[dict[str, float]]) -> dict[str, float]:
 
 
 def gate_distribution(completion: dict) -> tuple[dict[str, float], float]:
-    """The gate answers with one token, so its distribution is the first step's."""
     steps = completion.get("logprobs") or [{}]
     return tier_distribution(steps[0])
 
@@ -134,7 +131,6 @@ def rating_distribution(completion: dict) -> dict[str, float]:
 
 
 def gate_passes(probs: dict[str, float], mass: float) -> bool:
-    """Rate the domain unless the gate confidently answered green."""
     return mass < MIN_TIER_MASS or probs["yellow"] + probs["red"] >= GATE_THRESHOLD
 
 
@@ -153,8 +149,6 @@ type GateScores = dict[str, GateScore]
 def run_gate(
     rows: list[dict[str, Any]], prompts: DomainPrompts
 ) -> tuple[list[GateScores], dict[str, list[int]]]:
-    """Gate every (entry, domain) in one domain-major batch. Returns the gate
-    scores per row and, per domain, the indices of the rows to rate."""
     keys = list(prompts)
     if not rows:
         return [], {key: [] for key in keys}
@@ -182,9 +176,6 @@ def run_gate(
 def parse_rating(
     text: str, criterion_tiers: dict[str, str]
 ) -> tuple[DomainResult, list[str]]:
-    """The rated fields from the model's JSON, plus errors as "<kind>: <detail>".
-    The grammar guarantees valid JSON and enum values unless the output was cut
-    off at RATING_MAX_TOKENS, which leaves the tier unknown."""
     try:
         rating = json.loads(text)
     except ValueError as exc:
@@ -225,8 +216,6 @@ def parse_rating(
 def rated_result(
     completion: dict, criterion_tiers: dict[str, str]
 ) -> tuple[DomainResult, list[str]]:
-    """A rated domain: the parsed fields plus the tier-token distribution and
-    confidence = P(chosen tier)."""
     fields, errors = parse_rating(completion["text"], criterion_tiers)
     probs = rating_distribution(completion)
     result = {
@@ -239,8 +228,6 @@ def rated_result(
 
 
 def unscored_result(gate_score: GateScore) -> DomainResult:
-    """A gated-out domain: green, carrying the gate's distribution so that
-    every domain has a weight."""
     probs = gate_score["tier_probs"]
     return {
         "tier": "green",
@@ -259,9 +246,6 @@ def run_rating(
     prompts: DomainPrompts,
     to_rate: dict[str, list[int]],
 ) -> tuple[list[dict[str, DomainResult]], list[dict], list[list[str]]]:
-    """Rate the pairs that passed the gate, one batch per domain since each has
-    its own grammar. Returns per-row results, raw model texts and errors, with
-    only the rated domains filled in."""
     rated: list[dict] = [{} for _ in rows]
     raw: list[dict] = [{} for _ in rows]
     errors: list[list[str]] = [[] for _ in rows]

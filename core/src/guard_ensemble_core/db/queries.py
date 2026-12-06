@@ -91,7 +91,7 @@ def sources_by_keys(table: Table, keys: list[str]) -> dict[str, S.Source]:
 def sources_by_status(table: Table, status: S.SourceStatus) -> dict[str, S.Source]:
     items: list[dict[str, Any]] = []
 
-    status_cond = Key("entry_tier").eq(status)
+    status_cond = Key("status").eq(status)
     kind_cond = Key("item_kind").eq("source")
 
     kwargs: TierQuery = {

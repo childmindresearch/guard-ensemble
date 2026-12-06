@@ -15,11 +15,6 @@ class HighestTierResult:
 
 
 def _maximum(domain_tiers: dict[str, Tier | None]) -> HighestTierResult:
-    """
-    Return the highest tier among known domains, ignoring `unknown`.
-
-    `incomplete` is True when no domains are present or any domain has tier ``None``.
-    """
     if not domain_tiers:
         return HighestTierResult(tier=None, incomplete=True)
 
@@ -46,7 +41,6 @@ def _escalate(
     all_flags: AbstractSet[str],
     domain_tiers: dict[str, Tier | None],
 ) -> EscalationResult:
-    """Raise Yellow to Red only. Never escalates Green. At most one tier."""
     if current != Tier.yellow:
         return EscalationResult(tier=current, reasons=[])
 
@@ -77,7 +71,6 @@ def _minimum(
     age: int | None,
     all_flags: AbstractSet[str],
 ) -> MinimumResult:
-    """Floor at Yellow for minors with abuse disclosure or any lifetime-history flag."""
     reasons: list[str] = []
 
     # Minor abuse disclosure: strictly under 18
@@ -104,7 +97,6 @@ class UnknownFloorResult:
 
 
 def _unknown_floor(incomplete: bool) -> UnknownFloorResult:
-    """Floor at Yellow when any domain is unknown/unavailable."""
     if incomplete:
         return UnknownFloorResult(tier=Tier.yellow, reasons=["domain_unavailable"])
     return UnknownFloorResult(tier=None, reasons=[])
@@ -114,7 +106,6 @@ def _unknown_floor(incomplete: bool) -> UnknownFloorResult:
 
 
 def _apply_floor(base: Tier | None, floor: Tier | None) -> Tier | None:
-    """Return the higher of base and floor; never lowers."""
     if floor is None:
         return base
     if base is None:
@@ -137,10 +128,6 @@ def floor_tier(
     minimum_reasons: list[str],
     unknown_reasons: list[str],
 ) -> FloorTierResult:
-    """Compute final tier as max(highest, escalated, minimum, unknown_floor).
-
-    Collects all contributing reasons.
-    """
     reasons: list[str] = []
 
     t = _apply_floor(highest, escalated)

@@ -46,25 +46,12 @@ def main(
     bucket: str | None = os.environ.get("MODEL_CACHE_BUCKET"),
     load_format: LoadFormat | None = None,
 ) -> None:
-    """Compile `models` into the local cache and upload it to `bucket`.
-
-    Args:
-        models: Catalog keys to compile; defaults to every model.
-        bucket: Model cache bucket to upload to; skip the upload when unset.
-        load_format: How the workers read weights; overrides
-            GUARD_ENSEMBLE_LOAD_FORMAT. `tensorizer` needs `bucket`.
-    """
     logger.configure_logging()
-    # The workers inherit the environment, which is how the catalog selects
-    # the loader and locates the tensorized objects
     if bucket is not None:
         os.environ["MODEL_CACHE_BUCKET"] = bucket
     if load_format is not None:
         os.environ["GUARD_ENSEMBLE_LOAD_FORMAT"] = load_format
     if bucket is not None and catalog.load_format() == "tensorizer":
-        # vLLM still reads config/tokenizer files from /models; fetch them the
-        # same way the pipeline does (shards excluded, so this is quick). In
-        # safetensors mode /models is expected to be mounted from the devbox.
         cache.sync_models(bucket)
     for model in models:
         print(f"{model}: loading", flush=True)

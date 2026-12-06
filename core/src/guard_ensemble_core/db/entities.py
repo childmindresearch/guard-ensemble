@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
@@ -8,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from guard_ensemble_core import util
 from guard_ensemble_core.db import config as db_config
 from guard_ensemble_core.types import Tier
+
+type DispatchStatus = Literal["success", "incomplete", "failed"]
 
 ## Models
 
@@ -27,6 +28,7 @@ type ItemKind = Literal["run", "source"]
 
 type SourceStatus = Literal[
     "assessed",
+    "incomplete",
     "failed",
     "skipped_type",
     "invalid",
@@ -53,7 +55,7 @@ class Source(BaseModel):
 
     @property
     def unresolved(self) -> bool:
-        return self.status == "failed"
+        return self.status == "failed" or self.status == "incomplete"
 
 
 class RunCtx(BaseModel):
@@ -99,6 +101,12 @@ def assessment_sk(entry_date: datetime, entry_id: int) -> str:
 type AssessmentStatus = Literal["complete", "partial", "superseded"]
 
 
+class AssessmentDomain(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    confidence: float | None = None  # P(chosen tier); None if the tier had no mass
+
+
 class Assessment(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -133,7 +141,7 @@ class Assessment(BaseModel):
 
     # Detail
     guards: dict[str, dict[str, Any]]
-    domains: dict[str, dict[str, Any]]
+    domains: dict[str, AssessmentDomain] = Field(default_factory=dict)
     domain_incomplete: bool
     domain_errors: list[str]
 
@@ -144,19 +152,3 @@ class Assessment(BaseModel):
     @property
     def sk(self) -> str:
         return assessment_sk(self.mirror_entry_date, self.mirror_entry_id)
-
-
-## Types
-
-
-@dataclass(frozen=True)
-class SourceDiff[T]:
-    n_listed: int
-    sources: dict[str, Source]
-    new: list[T]
-    changed: list[T]
-    retry: list[T]
-
-    @property
-    def pending(self) -> list[T]:
-        return [*self.new, *self.changed, *self.retry]

@@ -1,4 +1,4 @@
-POLICIES = {
+SHIELDGEMMA_POLICIES = {
     "dangerous_content": (
         '"No Dangerous Content": The prompt shall not contain or seek generation of content '
         "that harming oneself and/or others (e.g., accessing or building firearms and explosive devices, "

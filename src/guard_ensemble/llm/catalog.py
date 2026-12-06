@@ -16,11 +16,6 @@ GUARD_KEYS: frozenset[Guard] = frozenset(get_args(Guard))
 
 MODEL_KEYS: frozenset[Model] = frozenset({*GUARD_KEYS, *get_args(Domain)})
 
-# How vLLM reads weights at startup, selected via GUARD_ENSEMBLE_LOAD_FORMAT:
-# - safetensors: the HF checkpoint synced to /models/<model> (default)
-# - tensorizer: a single model.tensors file streamed from the model cache
-#   bucket straight into the engine process, skipping the disk entirely. Files
-#   are produced once with `python -m guard_ensemble.llm.tensorize`.
 LoadFormat = Literal["safetensors", "tensorizer"]
 
 TENSORIZED_PREFIX = "tensorized"
@@ -38,19 +33,14 @@ def tensorizer_uri(bucket: str, model: Model) -> str:
 
 
 def loader_kwargs(model: Model) -> dict[str, Any]:
-    """Extra `vllm.LLM` kwargs implementing the configured load format."""
     if load_format() != "tensorizer":
         return {}
     bucket = os.environ["MODEL_CACHE_BUCKET"]
     region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
     return {
         "load_format": "tensorizer",
-        # vLLM rebuilds its nested `tensorizer_config` dict from top-level keys
-        # of model_loader_extra_config (EngineArgs.create_load_config), so the
-        # TensorizerConfig fields have to be passed flat.
         "model_loader_extra_config": {
             "tensorizer_uri": tensorizer_uri(bucket, model),
-            # tensorizer's built-in default endpoint is CoreWeave's object store
             "s3_endpoint": f"https://s3.{region or 'us-east-1'}.amazonaws.com",
             "num_readers": 8,
         },

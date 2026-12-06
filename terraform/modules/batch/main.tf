@@ -141,7 +141,7 @@ resource "aws_batch_job_definition" "guard_ensemble" {
     ]
     resourceRequirements = [
       { type = "VCPU", value = "4" },
-      { type = "MEMORY", value = "14000" },
+      { type = "MEMORY", value = "28000" },
       { type = "GPU", value = "1" },
     ]
     logConfiguration = {
