@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,10 +18,10 @@ def epoch() -> datetime:
 
 
 class LastModifiedMarker(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
-    value: datetime = Field(default_factory=epoch)
-    updated_at: datetime = Field(default_factory=epoch)
+    value: Optional[datetime] = Field(default_factory=epoch)  # noqa: UP045
+    updated_at: Optional[datetime] = Field(default_factory=epoch)  # noqa: UP045
 
 
 type ItemKind = Literal["run", "source"]

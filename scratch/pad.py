@@ -1,6 +1,8 @@
 import polars as pl  # noqa: F401
 from guard_ensemble_core import runtime
 from guard_ensemble_core.db import client as db_client
+from guard_ensemble_core.db import entities as S
+from guard_ensemble_core.db import queries as db_queries
 
 import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
@@ -15,6 +17,8 @@ logger.configure_logging()
 def reload_modules():
     import importlib
 
+    importlib.reload(S)
+    importlib.reload(db_queries)
     importlib.reload(runtime)
     importlib.reload(db_client)
     importlib.reload(catalog)
@@ -39,9 +43,7 @@ reload_modules()
 run_ctx = db.create_run_ctx()
 
 labelled_df, _ = util.load_input_csv("data/labelled_clinician_inputs.csv")
-combined_df = dispatch.run_all(
-    labelled_df, run_ctx, util.PACKAGE_DIR / "out" / "dispatch"
-)
+combined_df = dispatch.run_all(labelled_df, run_ctx, util.PACKAGE_DIR / "out")
 
 res = guards.run_llama_guard(labelled_df.head(100), validate=False)
 
@@ -49,9 +51,11 @@ res = guards.run_llama_guard(labelled_df.head(100), validate=False)
 
 table = db_client.get_table(runtime.require_env("GUARD_ENSEMBLE_TABLE"))
 
+db_queries.get_last_modified_marker(table)
+
 MODEL_CACHE_BUCKET = runtime.require_env("MODEL_CACHE_BUCKET")
 
 cache.sync_models(MODEL_CACHE_BUCKET)
 cache.pull(MODEL_CACHE_BUCKET)
 
-p_out = pipeline.run()
+p_out = pipeline.run(rebuild=True)

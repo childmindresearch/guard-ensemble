@@ -27,11 +27,6 @@ logger = structlog.stdlib.get_logger()
 def list_entries(
     table: Table, listing: list[MirrorMetadata], init_all: bool = False
 ) -> list[Entry]:
-    """One ``Entry`` per listed object, joined to its stored source row if any.
-
-    Unresolved sources are loaded by status so the per-key lookup only pays for
-    keys that resolved last time.
-    """
     unresolved = {
         **db_queries.sources_by_status(table, "failed"),
         **db_queries.sources_by_status(table, "incomplete"),

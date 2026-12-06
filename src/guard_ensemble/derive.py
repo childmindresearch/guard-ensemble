@@ -28,7 +28,6 @@ from guard_ensemble.sources.mirror import MirrorEntry
 
 
 def completion(a: Assessed) -> S.DispatchStatus:
-    """Did every model produce a verdict for this entry, some, or none."""
     ran = [*(g is not None for g in a.guards.values()), a.domain is not None]
     if all(ran):
         return "success"
@@ -55,7 +54,6 @@ def mirror_flags(entry: MirrorEntry) -> dict[str, bool | None]:
 def escalate(
     tier: Tier, reasons: tuple[str, ...], flags: dict[str, bool | None]
 ) -> tuple[Tier, tuple[str, ...]]:
-    """Mirror's own flags set a floor under the model tier."""
     floor = max(
         Tier.yellow if flags["concerning"] else Tier.green,
         Tier.red if flags["high_risk"] else Tier.green,
@@ -76,7 +74,6 @@ def final_tier(a: Assessed) -> Tier | None:
 
 
 def source_status(e: Entry) -> S.SourceStatus | None:
-    """``None`` means there is nothing to write for this entry."""
     state = e.state
     match state:
         case Unchanged():
@@ -250,7 +247,6 @@ def tier_counts(entries: list[Entry]) -> dict[str, int]:
 def run_counts(
     entries: list[Entry], *, n_written: int = 0, n_superseded: int = 0
 ) -> S.RunCounts:
-    """Tallies from the entries; the write counts come from the writers."""
     states = [e.state for e in entries]
     return S.RunCounts(
         n_listed=len(entries),

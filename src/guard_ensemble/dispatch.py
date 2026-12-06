@@ -96,13 +96,6 @@ def run_safe_out(
 def run_all(
     df: pl.DataFrame, run_ctx: S.RunCtx, out_dir: Path | None = None
 ) -> pl.DataFrame:
-    """Run every model over the valid rows and return their outputs as one frame.
-
-    Each model contributes a ``*_success`` column. A model that crashed
-    contributes only that column, set to False. Rows that fail input validation
-    are saved aside and are absent from the result; ``entry.assess`` treats a
-    fetched entry with no row as failed.
-    """
     valid_df, invalid_df = guard.validate_df(df)
 
     id = run_ctx.run_id

@@ -90,12 +90,6 @@ def validate_frame[T: BaseModel](
 def load_input_csv(
     path: str | Path, limit: int | None = None
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """
-    Load and validate CSV containing 'text', 'entry_date', and 'age' (optional)
-    columns. Flag failing rows as risky. Pass extra fields unchanged
-
-    Example: `load_input_csv("data/labelled_clinician_inputs.csv")`
-    """
     csv_df = pl.read_csv(path, infer_schema_length=None)
     _limit = limit if limit is not None and limit > 0 else None
     return validate_frame(CsvEntry, csv_df.head(_limit) if _limit else csv_df)

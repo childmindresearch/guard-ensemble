@@ -28,6 +28,8 @@ creds="$runtime_dir/guard-ensemble-aws-credentials"
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+
+sudo rm -rf /tmp/svim-k && mkdir /tmp/svim-k
 mkdir "$scratch"/{models,cache}
 
 (

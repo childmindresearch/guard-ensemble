@@ -23,7 +23,8 @@ logger = structlog.stdlib.get_logger()
 
 
 def get_last_modified_marker(table: Table) -> S.LastModifiedMarker:
-    item = table.get_item(Key={"pk": db_conf.LAST_MODIFIED_MARKER_PK}).get("Item", {})
+    key = {"pk": db_conf.LAST_MODIFIED_MARKER_PK, "sk": "META"}
+    item = table.get_item(Key=key).get("Item", {})
     return S.LastModifiedMarker.model_validate(item)
 
 
