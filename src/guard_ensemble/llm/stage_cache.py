@@ -48,6 +48,8 @@ def main(
     *,
     bucket: str | None = os.environ.get("MODEL_CACHE_BUCKET"),
     load_format: LoadFormat | None = None,
+    pull: bool = False,
+    push: bool = True,
 ) -> None:
     logger.configure_logging()
     if bucket is not None:
@@ -56,10 +58,14 @@ def main(
         os.environ["GUARD_ENSEMBLE_LOAD_FORMAT"] = load_format
     if bucket is not None and catalog.load_format() == "tensorizer":
         cache.sync_models(bucket)
+    if pull and bucket is not None:
+        cache.pull(bucket)
     for model in models:
         with structlog.contextvars.bound_contextvars(model=model):
             runner.load(model)
     runner.stop()
+    if not push:
+        return
     if bucket is None:
         log.info(
             "COMPILE_CACHE_BUILT",
