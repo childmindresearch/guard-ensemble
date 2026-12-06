@@ -22,7 +22,8 @@ FROM base AS gpu-reqs
 COPY pyproject.toml uv.lock ./
 COPY core/pyproject.toml ./core/
 COPY api/pyproject.toml ./api/
-RUN uv export --frozen --only-group gpu --no-hashes -o /gpu-requirements.txt
+RUN uv export --frozen --only-group gpu --no-hashes --no-header --no-annotate \
+    -o /gpu-requirements.txt
 
 FROM base
 RUN apt-get update \

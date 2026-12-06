@@ -1,6 +1,5 @@
 import sys
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import structlog
@@ -90,7 +89,7 @@ def complete_run(table: Table, ctx: S.RunCtx, counts: S.RunCounts) -> S.Run:
     return run_record
 
 
-def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
+def run(*, rebuild: bool = False) -> S.Run:
     ctx = derive.create_run_ctx()
 
     logger.info("RUN_STARTED", message="Run started", run_id=ctx.run_id)
@@ -108,7 +107,7 @@ def run(*, out_dir: Path | None = None, rebuild: bool = False) -> S.Run:
     entries = fetch(entries, env.MIRROR_RESEARCH_ID)
 
     if any(isinstance(e.state, Fetched) for e in entries):
-        combined_df = dispatch.run_all(E.to_frame(entries), ctx, out_dir)
+        combined_df = dispatch.run_all(E.to_frame(entries), ctx)
         entries = E.assess(entries, combined_df)
 
     now = datetime.now(UTC)

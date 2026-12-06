@@ -12,9 +12,9 @@ Domain = Literal["qwen3_4b_2507"]
 
 Model = Guard | Domain
 
-GUARD_KEYS: tuple[Guard, ...] = tuple(get_args(Guard))
+GUARD_KEYS: tuple[Guard, ...] = get_args(Guard)
 
-MODEL_KEYS: tuple[Model, ...] = tuple({*GUARD_KEYS, *get_args(Domain)})
+MODEL_KEYS: tuple[Model, ...] = (*GUARD_KEYS, *get_args(Domain))
 
 LoadFormat = Literal["safetensors", "tensorizer"]
 

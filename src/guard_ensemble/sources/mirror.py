@@ -1,12 +1,14 @@
 # ruff: noqa: UP045
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional
 
 import boto3
 import polars as pl
 import structlog
+from botocore.config import Config
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from guard_ensemble import env, util
@@ -16,6 +18,9 @@ logger = structlog.stdlib.get_logger()
 if TYPE_CHECKING:
     from types_boto3_s3 import S3Client
     from types_boto3_s3.type_defs import ListObjectsV2RequestTypeDef, ObjectTypeDef
+
+
+FETCH_WORKERS = 32
 
 
 class MirrorEntryResearch(BaseModel):
@@ -140,6 +145,7 @@ def create_s3_client() -> S3Client:
         region_name="us-east-1",
         aws_access_key_id=access_key_id,
         aws_secret_access_key=secret_access_key,
+        config=Config(max_pool_connections=FETCH_WORKERS),
     )
 
 
@@ -205,30 +211,35 @@ def fetch_objects(
     bucket: str = env.MIRROR_DATA_BUCKET,
     curr_len: int = 0,
     limit: int | None = None,
+    max_workers: int = FETCH_WORKERS,
 ) -> list[MirrorObject]:
     s3_client = create_s3_client()
 
-    skipped = 0
+    candidates = [m for m in listing if m.entry_type in TEXT_ENTRY_TYPES]
+    skipped = len(listing) - len(candidates)
     invalid = 0
+    objects: list[MirrorObject] = []
 
-    objects = []
-    for meta in listing:
-        if meta.entry_type not in TEXT_ENTRY_TYPES:
-            skipped += 1
-            continue
+    def fetch_one(meta: MirrorMetadata) -> MirrorEntry | None:
+        return fetch_entry(s3_client, meta, bucket=bucket)
 
-        entry = fetch_entry(s3_client, meta, bucket=bucket)
-        if entry is None:
-            invalid += 1
-            continue
+    pool = ThreadPoolExecutor(max_workers=max_workers)
+    try:
+        for meta, entry in zip(candidates, pool.map(fetch_one, candidates)):
+            if entry is None:
+                invalid += 1
+                continue
 
-        if entry_in_study(entry):
+            if not entry_in_study(entry):
+                skipped += 1
+                continue
+
             objects.append(MirrorObject(meta=meta, entry=entry))
 
             if limit and (curr_len + len(objects)) >= limit:
                 break
-        else:
-            skipped += 1
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
     logger.info(
         "MIRROR_FETCH_COMPLETED",
