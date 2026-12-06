@@ -44,7 +44,7 @@ log = structlog.stdlib.get_logger()
 
 
 def main(
-    models: tuple[Model, ...] = tuple(sorted(MODEL_KEYS)),
+    models: tuple[Model, ...] = MODEL_KEYS,
     *,
     bucket: str | None = os.environ.get("MODEL_CACHE_BUCKET"),
     load_format: LoadFormat | None = None,

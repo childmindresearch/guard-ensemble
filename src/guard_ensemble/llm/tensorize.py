@@ -91,7 +91,7 @@ def _serialize_vllm(model: Model, src: Path, out: Path) -> None:
 
 
 def main(
-    models: tuple[Model, ...] = tuple(sorted(MODEL_KEYS)),
+    models: tuple[Model, ...] = MODEL_KEYS,
     *,
     mode: Mode = "hf",
     models_dir: Path = Path("/models"),
