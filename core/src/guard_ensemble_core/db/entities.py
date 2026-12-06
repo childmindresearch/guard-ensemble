@@ -103,7 +103,7 @@ type AssessmentStatus = Literal["complete", "partial", "superseded"]
 class AssessmentDomain(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    confidence: float | None = None  # P(chosen tier); None if the tier had no mass
+    confidence: float | None = None
 
 
 class Assessment(BaseModel):

@@ -38,7 +38,7 @@ def entry_tier(row: dict[str, Any]) -> EntryTier:
     raised_reasons = [
         f"red_probability:{domain}"
         for domain, tier in domain_tiers.items()
-        if tier == "red" and tier != results[domain]["tier"]
+        if tier == Tier.red and tier != results[domain]["tier"]
     ]
     flags = frozenset(
         flag for result in results.values() for flag in result.get("flags") or []
