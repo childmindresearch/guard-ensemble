@@ -62,6 +62,7 @@ module "network_basic" {
 module "batch" {
   source                        = "../../modules/batch"
   name_prefix                   = local.name_prefix
+  image_tag                     = var.image_tag
   ecr_image                     = "${module.repository.repository_url}:${var.image_tag}"
   subnet_ids                    = module.network_basic.subnet_ids
   security_group_ids            = [module.network_basic.security_group_id]

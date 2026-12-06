@@ -10,6 +10,10 @@ variable "security_group_ids" {
   type = list(string)
 }
 
+variable "image_tag" {
+  type = string
+}
+
 variable "ecr_image" {
   type = string
 }
