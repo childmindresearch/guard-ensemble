@@ -2,7 +2,7 @@ resource "aws_vpc" "batch" {
   cidr_block           = "10.98.0.0/24"
   enable_dns_support   = true
   enable_dns_hostnames = true
-  tags                 = { Name = "redactor-batch" }
+  tags                 = { Name = "guard-ensemble-batch" }
 }
 
 # One public subnet per zone so Batch can fall over when a zone has no GPU
@@ -57,7 +57,7 @@ resource "aws_vpc_endpoint" "s3" {
 }
 
 resource "aws_security_group" "batch" {
-  name   = "redactor-batch"
+  name   = "guard-ensemble-batch"
   vpc_id = aws_vpc.batch.id
   egress {
     from_port   = 0
