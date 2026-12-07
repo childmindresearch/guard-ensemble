@@ -129,4 +129,11 @@ def run(*, rebuild: bool = False) -> S.Run:
         )
         sys.exit(1)
 
+    newest_entry = max(entries, key=lambda e: e.meta.last_modified)
+    next_marker = S.LastModifiedMarker(
+        value=newest_entry.meta.last_modified, updated_at=datetime.now(UTC)
+    )
+
+    db_commands.put_last_modified_marker(table, next_marker)
+
     return run_record

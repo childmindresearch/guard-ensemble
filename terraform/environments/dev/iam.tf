@@ -125,6 +125,7 @@ data "aws_iam_policy_document" "read_table" {
       "dynamodb:BatchGetItem",
       "dynamodb:Query",
       "dynamodb:DescribeTable",
+      "dynamodb:Scan",
     ]
     resources = local.table_arns
   }

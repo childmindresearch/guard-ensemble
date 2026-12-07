@@ -2,15 +2,21 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
 
 from guard_ensemble_core import util
-from guard_ensemble_core.db import config as db_config
+from guard_ensemble_core.db import config as db_conf
 from guard_ensemble_core.types import DomainResult, GateScore, GuardVerdicts, Tier
 
 type DispatchStatus = Literal["success", "incomplete", "failed"]
 
-## Models
+# Meta -------------------------------------------------------------------------
+
+
+type ItemKind = Literal["run", "source"]
+
+
+# Marker -----------------------------------------------------------------------
 
 
 def epoch() -> datetime:
@@ -24,7 +30,8 @@ class LastModifiedMarker(BaseModel):
     updated_at: Optional[datetime] = Field(default_factory=epoch)  # noqa: UP045
 
 
-type ItemKind = Literal["run", "source"]
+# Source -----------------------------------------------------------------------
+
 
 type SourceStatus = Literal[
     "assessed",
@@ -58,43 +65,15 @@ class Source(BaseModel):
         return self.status == "failed" or self.status == "incomplete"
 
 
-class RunCtx(BaseModel):
-    run_id: str = Field(default_factory=lambda: str(uuid4()))
-    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    pipeline_version: str
-    prompts_version: str
-
-
-class RunCounts(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    n_listed: int = 0
-    n_new: int = 0
-    n_changed: int = 0
-    n_deleted: int = 0
-    n_fetched: int = 0
-    n_invalid: int = 0
-    n_unlinked: int = 0
-    n_written: int = 0
-    n_failed: int = 0
-    n_superseded: int = 0
-    tier_counts: dict[str, int] = Field(default_factory=dict)
-    guard_failures: list[str] = Field(default_factory=list)
-    domain_failed: bool = False
-
-
-class Run(RunCtx, RunCounts):
-    model_config = ConfigDict(extra="forbid")
-
-    finished_at: datetime
+# Assessment --------------------------------------------------------------------
 
 
 def assessment_pk(participant_code: str) -> str:
-    return f"{db_config.ASSESSMENT_PK_PREFIX}{participant_code}"
+    return f"{db_conf.ASSESSMENT_PK_PREFIX}{participant_code}"
 
 
 def assessment_sk(entry_date: datetime, entry_id: int) -> str:
-    return f"{db_config.ASSESSMENT_SK_PREFIX}{util.iso_utc(entry_date)}#{entry_id}"
+    return f"{db_conf.ASSESSMENT_SK_PREFIX}{util.iso_utc(entry_date)}#{entry_id}"
 
 
 type AssessmentStatus = Literal["complete", "partial", "superseded"]
@@ -104,8 +83,16 @@ def _tier_name(tier: Tier) -> str:
     return tier.name
 
 
-# Override Pydantic'z serialization of `IntEnum` as `int` in json mode
-TierName = Annotated[Tier, PlainSerializer(_tier_name, when_used="json")]
+def _tier_from_name(v: object) -> object:
+    return Tier[v] if isinstance(v, str) else v
+
+
+# Override Pydantic'z de/serialization of `IntEnum` between `int` in json mode
+TierName = Annotated[
+    Tier,
+    BeforeValidator(_tier_from_name),
+    PlainSerializer(_tier_name, when_used="json"),
+]
 
 
 class AssessmentDomain(DomainResult):
@@ -116,7 +103,7 @@ class AssessmentDomain(DomainResult):
 class Assessment(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    schema_version: int = db_config.SCHEMA_VERSION
+    schema_version: int = db_conf.SCHEMA_VERSION
 
     # Relation
     participant_code: str
@@ -158,3 +145,33 @@ class Assessment(BaseModel):
     @property
     def sk(self) -> str:
         return assessment_sk(self.mirror_entry_date, self.mirror_entry_id)
+
+
+# Run --------------------------------------------------------------------------
+
+
+class RunCtx(BaseModel):
+    run_id: str = Field(default_factory=lambda: str(uuid4()))
+    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    pipeline_version: str
+    prompts_version: str
+
+
+class RunCounts(BaseModel):
+    n_listed: int = 0
+    n_new: int = 0
+    n_changed: int = 0
+    n_deleted: int = 0
+    n_fetched: int = 0
+    n_invalid: int = 0
+    n_unlinked: int = 0
+    n_written: int = 0
+    n_failed: int = 0
+    n_superseded: int = 0
+    tier_counts: dict[str, int] = Field(default_factory=dict)
+    guard_failures: list[str] = Field(default_factory=list)
+    domain_failed: bool = False
+
+
+class Run(RunCtx, RunCounts):
+    finished_at: datetime

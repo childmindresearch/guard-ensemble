@@ -28,11 +28,6 @@ def run_key(run_id: str, started_at: datetime) -> dict[str, str]:
     }
 
 
-def _chunks[T](xs: list[T], n: int):
-    for i in range(0, len(xs), n):
-        yield xs[i : i + n]
-
-
 ## Serialisation
 
 

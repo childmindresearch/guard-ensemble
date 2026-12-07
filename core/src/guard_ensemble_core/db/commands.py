@@ -12,6 +12,14 @@ if TYPE_CHECKING:
 
 logger = structlog.stdlib.get_logger()
 
+## Markers
+
+
+def put_last_modified_marker(table: Table, marker: S.LastModifiedMarker):
+    db_key = db_lib.last_modified_marker_key()
+    item = db_lib.unpack_entity(marker, db_key)
+    table.put_item(Item=item)
+
 
 ## Sources
 

@@ -1,6 +1,7 @@
 # Singletons
 
 LAST_MODIFIED_MARKER_PK = "MARKER#last-modified"
+LAST_MODIFIED_MARKER_SK = "META"
 
 # Source Entities
 

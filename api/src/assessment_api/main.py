@@ -17,4 +17,14 @@ def fetch_risk() -> list[S.Assessment]:
     return db_queries.risk_assessments(table)
 
 
+@app.get("/assessments/{participant_code}")
+def fetch_assessments(participant_code: str):
+    return db_queries.assessments(table, participant_code)
+
+
+@app.get("/runs")
+def fetch_jobs(limit: int):
+    return db_queries.runs(table, limit=limit)
+
+
 handler = Mangum(app)
