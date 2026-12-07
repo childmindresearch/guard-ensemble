@@ -4,10 +4,18 @@ import { fromTemporaryCredentials } from "@aws-sdk/credential-providers";
 import { SignatureV4 } from "@smithy/signature-v4";
 import { HttpRequest } from "@smithy/protocol-http";
 import { Sha256 } from "@aws-crypto/sha256-js";
+import { parseArgs } from "util";
 
 import { z } from "zod";
 
-const $start_time = performance.now();
+const { positionals } = parseArgs({ allowPositionals: true });
+
+const [path] = positionals;
+
+if (!path) {
+  console.log("fetch-api <path>");
+  process.exit(0);
+}
 
 const REGION = "us-east-1";
 const API_URL = process.env.ASSESSMENT_API_URL!;
@@ -18,10 +26,6 @@ const credentials = fromTemporaryCredentials({
   clientConfig: { region: REGION },
 });
 
-const $creds_time = performance.now();
-
-console.error(`Resolved credentials in ${$creds_time - $start_time}ms`);
-
 const signer = new SignatureV4({
   service: "lambda",
   region: REGION,
@@ -29,14 +33,9 @@ const signer = new SignatureV4({
   sha256: Sha256,
 });
 
-const $signer_time = performance.now();
+const url = new URL(path, API_URL);
 
-console.error(`Initialized signer in ${$signer_time - $creds_time}ms`);
-
-export async function apiGet(path: string, query: Record<string, string> = {}): Promise<unknown> {
-  const url = new URL(path, API_URL);
-  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
-
+export async function apiGet(): Promise<unknown> {
   const request = new HttpRequest({
     method: "GET",
     protocol: url.protocol,
@@ -84,7 +83,8 @@ const AssessmentSchema = z.object({
   pipeline_version: z.string(),
   prompts_version: z.string(),
 
-  guards: z.record(z.string(), z.record(z.string(), z.any())),
+  // One key per guard model; a guard that produced nothing is serialised as null.
+  guards: z.record(z.string(), z.record(z.string(), z.any()).nullable()),
   domains: z.record(z.string(), z.record(z.string(), z.any())),
   domain_incomplete: z.boolean(),
   domain_errors: z.array(z.string()),
@@ -96,22 +96,53 @@ const AssessmentsSchema = z.array(AssessmentSchema);
 
 export type Assessments = z.infer<typeof AssessmentsSchema>;
 
-const $api_start_time = performance.now();
+const RunSchema = z.object({
+  run_id: z.string(),
+  started_at: z.iso.datetime(),
+  finished_at: z.iso.datetime(),
+  pipeline_version: z.string(),
+  prompts_version: z.string(),
 
-const body = await apiGet("/risk");
+  n_listed: z.number(),
+  n_new: z.number(),
+  n_changed: z.number(),
+  n_deleted: z.number(),
+  n_fetched: z.number(),
+  n_invalid: z.number(),
+  n_unlinked: z.number(),
+  n_written: z.number(),
+  n_failed: z.number(),
+  n_superseded: z.number(),
+  tier_counts: z.record(z.string(), z.number()),
+  guard_failures: z.array(z.string()),
+  domain_failed: z.boolean(),
+});
 
-const $api_end_time = performance.now();
+export type Run = z.infer<typeof RunSchema>;
 
-console.error(`Fetched data in ${$api_end_time - $api_start_time}ms`);
+const RunsSchema = z.array(RunSchema);
 
-const parsed = AssessmentsSchema.safeParse(body);
+export type Runs = z.infer<typeof RunsSchema>;
 
-const $parse_time = performance.now();
+function schemaFor(pathname: string): z.ZodType | undefined {
+  if (pathname === "/risk") return AssessmentsSchema;
+  if (pathname.startsWith("/assessments/")) return AssessmentsSchema;
+  if (pathname === "/runs") return RunsSchema;
+  return undefined;
+}
 
-console.error(`Parsed data in ${$parse_time - $api_end_time}ms`);
+const body = await apiGet();
+const schema = schemaFor(url.pathname);
+
+if (!schema) {
+  console.log(JSON.stringify(body, null, 2));
+  process.exit(0);
+}
+
+const parsed = schema.safeParse(body);
 
 if (!parsed.success) {
-  console.log(parsed.error);
+  console.error(z.prettifyError(parsed.error));
   process.exit(1);
 }
 
