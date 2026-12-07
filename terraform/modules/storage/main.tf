@@ -29,16 +29,6 @@ resource "aws_dynamodb_table" "main" {
     type = "S"
   }
 
-  attribute {
-    name = "entry_tier"
-    type = "S"
-  }
-
-  attribute {
-    name = "mirror_entry_id"
-    type = "N"
-  }
-
   global_secondary_index {
     name            = "kind-gsi"
     projection_type = "ALL"
@@ -54,6 +44,16 @@ resource "aws_dynamodb_table" "main" {
     }
   }
 
+  attribute {
+    name = "entry_tier"
+    type = "S"
+  }
+
+  attribute {
+    name = "assessed_at"
+    type = "S"
+  }
+
   global_secondary_index {
     name            = "tier-gsi"
     projection_type = "ALL"
@@ -64,9 +64,14 @@ resource "aws_dynamodb_table" "main" {
     }
 
     key_schema {
-      attribute_name = "sk"
+      attribute_name = "assessed_at"
       key_type       = "RANGE"
     }
+  }
+
+  attribute {
+    name = "mirror_entry_id"
+    type = "N"
   }
 
   global_secondary_index {
@@ -77,6 +82,11 @@ resource "aws_dynamodb_table" "main" {
       attribute_name = "mirror_entry_id"
       key_type       = "HASH"
     }
+  }
+
+  attribute {
+    name = "status"
+    type = "S"
   }
 
   global_secondary_index {
@@ -92,11 +102,6 @@ resource "aws_dynamodb_table" "main" {
       attribute_name = "item_kind"
       key_type       = "RANGE"
     }
-  }
-
-  attribute {
-    name = "status"
-    type = "S"
   }
 
   deletion_protection_enabled = true

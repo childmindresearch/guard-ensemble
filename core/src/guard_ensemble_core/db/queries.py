@@ -1,12 +1,14 @@
 import random
 import time
 from collections.abc import Iterable, Iterator
+from datetime import datetime
 from itertools import batched, islice
 from typing import TYPE_CHECKING, Any, Unpack
 
 import structlog
 from boto3.dynamodb.conditions import Key
 
+from guard_ensemble_core import util
 from guard_ensemble_core.db import config as db_conf
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.db import lib as db_lib
@@ -114,21 +116,27 @@ def sources_by_keys(table: Table, keys: list[str]) -> dict[str, S.Source]:
 # Assessments ------------------------------------------------------------------
 
 
-def _assessments_by_tier(table: Table, tier: Tier) -> list[S.Assessment]:
-    cond = Key("entry_tier").eq(tier.name) & Key("sk").begins_with(
-        db_conf.ASSESSMENT_SK_PREFIX
-    )
+def _assessments_by_tier(
+    table: Table, tier: Tier, *, since: datetime | None = None
+) -> list[S.Assessment]:
+    cond = Key("entry_tier").eq(tier.name)
+    if since:
+        cond = cond & Key("assessed_at").gte(util.iso_utc(since))
     items = _query_items(table, IndexName="tier-gsi", KeyConditionExpression=cond)
     return list(db_lib.validate_all(S.Assessment, items))
 
 
-def risk_assessments(table: Table) -> list[S.Assessment]:
-    red_as = _assessments_by_tier(table, Tier.red)
-    yellow_as = _assessments_by_tier(table, Tier.yellow)
+def risk_assessments(
+    table: Table, *, since: datetime | None = None
+) -> list[S.Assessment]:
+    red_as = _assessments_by_tier(table, Tier.red, since=since)
+    yellow_as = _assessments_by_tier(table, Tier.yellow, since=since)
     return red_as + yellow_as
 
 
-def assessments(table: Table, participant_code: str) -> list[S.Assessment]:
+def assessments_by_participant_code(
+    table: Table, participant_code: str
+) -> list[S.Assessment]:
     cond = Key("pk").eq(f"{db_conf.ASSESSMENT_PK_PREFIX}{participant_code}")
     items = _query_items(table, KeyConditionExpression=cond)
     return list(db_lib.validate_all(S.Assessment, items))

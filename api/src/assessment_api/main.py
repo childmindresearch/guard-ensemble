@@ -1,3 +1,6 @@
+import time
+from datetime import datetime
+
 from fastapi import FastAPI
 from guard_ensemble_core import runtime
 from guard_ensemble_core.db import client as db_client
@@ -13,13 +16,16 @@ app = FastAPI()
 
 
 @app.get("/risk")
-def fetch_risk() -> list[S.Assessment]:
-    return db_queries.risk_assessments(table)
+def fetch_risk(since: datetime | None) -> list[S.Assessment]:
+    start = time.monotonic()
+    data = db_queries.risk_assessments(table, since=since)
+    print(f"query took {time.monotonic() - start}s")
+    return data
 
 
 @app.get("/assessments/{participant_code}")
 def fetch_assessments(participant_code: str):
-    return db_queries.assessments(table, participant_code)
+    return db_queries.assessments_by_participant_code(table, participant_code)
 
 
 @app.get("/runs")
