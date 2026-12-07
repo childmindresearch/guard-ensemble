@@ -81,7 +81,7 @@ def validate_all[M: BaseModel](model: type[M], items: Iterable[object]) -> Itera
         logger.error(
             "DB_VALIDATION_FAILED",
             message="Invalid entity returned from database",
-            model=model.__name__,
+            type=model.__name__,
             errors=json.loads(e.json(include_url=False, include_input=False)),
         )
 

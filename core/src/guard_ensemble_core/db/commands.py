@@ -50,7 +50,7 @@ def put_sources(table: Table, sources: list[S.Source], overwrite: bool = False) 
             logger.info(
                 "DB_PUT_DISMISSED",
                 message="Source already exists for ETag",
-                model="Source",
+                type="Source",
                 key=src.key,
                 etag=src.etag,
             )
@@ -58,7 +58,7 @@ def put_sources(table: Table, sources: list[S.Source], overwrite: bool = False) 
     logger.info(
         "DB_PUTS_COMPLETED",
         message="Entities recorded to database",
-        model="Source",
+        type="Source",
         num_listed=len(sources),
         num_written=written,
     )
@@ -88,14 +88,14 @@ def put_assessments(table: Table, entities: list[S.Assessment]) -> int:
             logger.warning(
                 "DB_PUT_FAILED",
                 message="Newer Assessment exists for Mirror entry",
-                model="Assessment",
+                type="Assessment",
                 mirror_entry_id=a.mirror_entry_id,
             )
 
     logger.info(
         "DB_PUTS_COMPLETED",
         message="Entities recorded to database",
-        model="Assessment",
+        type="Assessment",
         num_listed=len(entities),
         num_written=n,
     )
@@ -116,7 +116,7 @@ def put_run(table: Table, run: S.Run) -> None:
     logger.info(
         "DB_PUT_COMPLETED",
         message="Entity recorded to database",
-        model="Run",
+        type="Run",
         id=run.run_id,
         started_at=util.iso_utc(run.started_at),
     )

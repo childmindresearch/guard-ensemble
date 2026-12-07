@@ -103,7 +103,7 @@ def sources_by_keys(table: Table, keys: list[str]) -> dict[str, S.Source]:
 
     logger.info(
         "DB_BATCH_GET_COMPLETED",
-        model="Source",
+        type="Source",
         num_requested=len(unique_keys),
         num_found=len(sources),
         num_invalid=len(items) - len(sources),
