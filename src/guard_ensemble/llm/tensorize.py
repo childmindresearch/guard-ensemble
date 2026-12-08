@@ -26,8 +26,6 @@ Modes:
 Re-running overwrites the object in S3; vLLM detects the format automatically.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import subprocess

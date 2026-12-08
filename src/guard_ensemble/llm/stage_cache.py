@@ -27,8 +27,6 @@ before it is deployed. The HF config/tokenizer files vLLM still needs are
 synced from the bucket, so /models does not have to be mounted.
 """
 
-from __future__ import annotations
-
 import os
 
 os.environ.setdefault("GUARD_ENSEMBLE_WORKER_LOG", "stderr")
