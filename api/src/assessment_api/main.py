@@ -16,7 +16,7 @@ app = FastAPI()
 
 
 @app.get("/risk")
-def fetch_risk(since: datetime | None) -> list[S.Assessment]:
+def fetch_risk(since: datetime | None = None) -> list[S.Assessment]:
     start = time.monotonic()
     data = db_queries.risk_assessments(table, since=since)
     print(f"query took {time.monotonic() - start}s")
