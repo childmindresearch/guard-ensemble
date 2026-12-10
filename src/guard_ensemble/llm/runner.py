@@ -96,7 +96,7 @@ def generate(
     return _request(model, "generate", prompts, sampling, timeout=timeout)
 
 
-def stop(grace: float = 15.0) -> None:
+def stop(grace: float = 1.0) -> None:
     global _proc, _model, _log
     proc, log = _proc, _log
     _proc = _model = _log = None
@@ -189,7 +189,7 @@ def _kill_stale() -> None:
 
 
 def _kill_group(
-    pgid: int, reap: subprocess.Popen | None = None, grace: float = 10.0
+    pgid: int, reap: subprocess.Popen | None = None, grace: float = 1.0
 ) -> None:
     try:
         os.killpg(pgid, signal.SIGTERM)

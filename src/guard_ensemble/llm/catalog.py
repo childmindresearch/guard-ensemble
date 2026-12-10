@@ -42,7 +42,7 @@ def loader_kwargs(model: Model) -> dict[str, Any]:
         "model_loader_extra_config": {
             "tensorizer_uri": tensorizer_uri(bucket, model),
             "s3_endpoint": f"https://s3.{region or 'us-east-1'}.amazonaws.com",
-            "num_readers": 8,
+            "num_readers": 32,
         },
     }
 
