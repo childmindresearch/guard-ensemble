@@ -24,7 +24,7 @@ resource "aws_cloudwatch_metric_alarm" "batch_submit_failures" {
 }
 
 resource "aws_cloudwatch_event_rule" "job_failed" {
-  name = "redactor-job-failed"
+  name = "guard-ensemble-job-failed"
   event_pattern = jsonencode({
     source        = ["aws.batch"]
     "detail-type" = ["Batch Job State Change"]
