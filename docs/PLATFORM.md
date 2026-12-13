@@ -1,14 +1,14 @@
 # Hosting Platform: Comparing AWS & Azure Databricks
 
-This doc explores the current Guard Ensemble AWS infrastructure and explores the
-possibility of porting the deployment to Azure Databricks AI Runtime (formerly
-Serverless GPU compute).
+This document outlines the Guard Ensemble risk detection pipeline infrastructure
+hosted on AWS, and explores the possibility of porting the deployment to Azure
+Databricks with AI Runtime (formerly Serverless GPU compute).
 
 ## 1. System Overview
 
 Below is a short overview of the services running today.
 
-### Risk Detection Pipeline
+### 1.1 Pipeline
 
 Every six hours an EventBridge Scheduler submits an AWS Batch job. Batch
 essentially provisions a `g6e.xlarge` EC2 instance (equipped with a 48GB
@@ -28,13 +28,11 @@ Inside the container, the `guard_ensemble` process:
    the last run, plus any entries previous runs failed to process.
 1. **Runs** five open-weight models sequentially on a single GPU through vLLM
    (four guard models, one domain model):
-
-- The weights are streamed from S3 directly to the GPU via Tensorizer in
-    order to bypass disk speed limits
-- The weights are quantized to FP8, which halves the model's memory footprint
-- vLLM runs batch inference and maximizes the memory and processing capacity
-    of the GPU
-
+    - The weights are streamed from S3 directly to the GPU via Tensorizer in
+        order to bypass disk speed limits
+    - The weights are quantized to FP8, which halves the model's memory footprint
+    - vLLM runs batch inference and maximizes the memory and processing capacity
+        of the GPU
 1. **Joins** the per-model outputs into a Polars DataFrame, derives an
    immutable record per row, and writes `Source`, `Assessment`, and `Run`
    records to a single DynamoDB table.
@@ -42,17 +40,13 @@ Inside the container, the `guard_ensemble` process:
 Entry text only exists in the job's memory for the duration of the run.
 DynamoDB stores identifiers, timestamps, and model output.
 
-Measured on the L40S in December 2026, a run of ~4,200 records takes about
-16 minutes in `RUNNING`: roughly 6 minutes loading and unloading models and
-10 minutes of inference.
-
-### API
+### 1.2 API
 
 A FastAPI application is hosted as a Lambda behind a Function URL with `AWS_IAM`
 authorization. It exposes three read-only endpoints: risk assessments since a
 given timestamp, assessments by participant, and recent pipeline runs.
 
-### Security
+### 1.3 Security
 
 - A single DynamoDB table is encrypted with a KMS key managed by the MSM account
 - Three IAM roles are scoped to isolate permissions:
@@ -70,26 +64,15 @@ given timestamp, assessments by participant, and recent pipeline runs.
 | Scale-to-zero compute and storage | The system is idle more than 90% of the time |
 | Low-latency key-value reads | The pipeline caches Mirror entry tags in DynamoDB |
 
-## 3. Platform Candidates
+## 3. Platform Comparison: Pipeline
 
-**AWS Batch (current).** A scheduler submits a container job to a managed EC2
-compute environment that provisions a GPU instance on demand and terminates
-it when the job exits. The container is ours end to end. Output lands in
-DynamoDB in the same account, served by Lambda.
-
-**Azure Databricks AI Runtime.** A Databricks job runs on serverless GPU
-compute. Startup time is predictable and compute scales to zero. The
-environment supports either a Databricks-managed base image plus pip packages,
-or a custom Docker image in the Databricks Artifact Registry.
-
-## 4. Platform Comparison
-
-Candidates:
+There are two candidates in consideration for hosting the risk detection
+pipeline:
 
 - AWS Batch
 - Azure Databricks AI Runtime
 
-### 4.1 Scheduled Compute & Startup
+### 3.1 Scheduled Compute & Startup
 
 Both platforms can schedule runs and start compute on demand, but they vary when
 it comes to launch speed and billed time:
@@ -99,7 +82,12 @@ it comes to launch speed and billed time:
 | Batch | Varies depending on capacity, jobs wait in the queue for median ~6min (not billed) | Instance boot, run, and shutdown time |
 | AI Runtime | May vary on capacity, but likely faster (warm instances, no start time) | Process run time |
 
-### 4.2 GPU Hardware
+### 3.2 Hardware
+
+The choice of compute environment has a significant affect on overall
+performance, most notably during batch inference on large groups of texts.
+
+#### AWS
 
 The `g6e.xlarge` EC2 instances Batch provisions run on Nvidia L40S GPUs, which
 are well suited for this pipeline. They support native FP8 quantization,
@@ -107,6 +95,8 @@ allowing for larger models to run on almost half of the memory they would
 normally require. Combined with their 48GB supply of RAM, these cards fit well
 for loading the 8B and 9B guard models with a generous amount of space left
 for caching.
+
+#### Azure Databricks
 
 Unfortunately, Azure Databricks does not offer a serverless compute environment
 that utilizes this GPU class. Databricks only supports two instance types:
@@ -121,7 +111,7 @@ that utilizes this GPU class. Databricks only supports two instance types:
   unused, and considering the higher compute price, it may not prove to be
   cost-effective.
 
-### 4.3 Multiprocessing
+### 3.3 Multiprocessing
 
 In order to run an assortment of models in sequence, the GPU's memory *must* be
 entirely free before loading a new model. However, tearing down vLLM within a
@@ -145,21 +135,151 @@ compute environment reliably handles process groups, signals, PID files, and
 session leadership. This is a critical feature that requires serious
 consideration before proceeding.
 
-### 4.4 Weights and Compile Cache
+### 3.4 Loading Weights
 
 Pipeline performance is largely determined by factors related to model loading.
-On AWS, load performance is optimized by storing two groups of artifacts in a
-dedicated S3 bucket: serialized model weights and pre-compiled GPU kernels.
+The five models combined require each job to load about 71GB of weights
+throughout its lifespan.
 
-- **Weights:** The five models combined require the pipeline to load about 71GB
-  of weights through the span of each run.
-- **Kernels:** Compiled kernels are specific to the GPU, dependency versions,
-  and model input parameters.
+#### AWS
 
-### 4.5 Cost
+Oftentimes, weights are either embedded in an application's Docker image or
+synced to disk from S3. Both of these methods are bound by disk read and write
+speeds: weights must first be pulled onto disk before they're read from disk
+into memory; in practice this inflates run times by over 10 minutes.
 
-**TBD**
+In order to circumvent this issue, model weights are serialized *once* with
+[Tensorizer](https://github.com/coreweave/tensorizer) and stored in S3.
+Tensorizer achieves high speed model loading by pulling weights from storage at
+*network speed* and deserializing them directly into memory.
 
-## 6. Conclusion
+These optimizations reduced model transfer times to ~2 minutes. It's also worth
+noting that transferring this data from S3 into EC2 instances (~8.5TB/mo) is
+**zero-cost**. AWS does not consider traffic between S3 and other platform
+services as network egress.
 
-**TBD**
+#### Azure Databricks
+
+To support fast loading in Databricks, the weights would have to be re-staged in
+Azure storage. Tensorizer reads from S3-compatible endpoints, so the loader
+would require a compatible layer in front of Azure Blob. The performance
+outcome isn't clear, nor is the cost: data transfer fees apply in AI Runtime
+according to the FAQ on
+[this page](https://www.databricks.com/product/pricing/ai-runtime). Read the
+excerpt below:
+
+> Customers may incur data transfer costs when they move data between different
+> regions or availability zones within the same cloud, move data out of a cloud,
+> or require public or private connectivity from their VPCs.
+
+### 3.5 Caching Kernels
+
+When a vLLM engine loads a model, it calibrates for higher throughput by
+compiling kernels specific to the GPU, dependency versions at runtime, and model
+configuration.
+
+#### AWS
+
+As of now, cache builds are executed manually
+on a `g6e.xlarge` EC2 instance provisioned specifically for testing and
+deployment. Having the means to debug, profile, develop, and deploy the
+pipeline in an environment that matches production is a significant advantage.
+
+These optimizations reduce run times by about 5 minutes.
+
+#### Azure Databricks
+
+On Databricks it would have to be rebuilt on the A10 or H100 and
+either baked into the custom image or pulled from Azure storage onto
+ephemeral disk. Any change Databricks makes to the GPU SKU or driver
+invalidates the cache silently: the symptom is the 6 minutes of load and
+unload time growing, not an error.
+
+### 3.6 Storing Data
+
+The pipeline requires a database to:
+
+- Perform cache lookups that determine whether entries have already been
+  processed
+- Store output results and runtime metadata
+
+#### AWS
+
+A single DynamoDB table holds every record the pipeline produces:
+
+- `Source` records mark which Mirror objects have been processed
+- `Assessment` records store the model output
+- `Run` records contain runtime metadata
+- A `last-modified` marker keeps track of new entries
+
+The table is configured with secondary indexes to ensure performant queries.
+
+#### Azure Databricks
+
+The pipeline would rely on a Delta table in Unity Catalog, where reads and
+writes are performed through a Spark client.
+
+Alternatively, Databricks offers managed Postgres that may be a better fit, but
+as a provisioned database it does not scale to zero the way DynamoDB on-demand
+does.
+
+Either choice calls for rebuilding the data access layer shared by the pipeline
+and API, as well as migrating existing records.
+
+### 3.7 Providing an API
+
+The Controller depends on an API endpoint to query risk assessments and runtime
+metadata.
+
+#### AWS
+
+A FastAPI application is deployed as a Lambda function behind a Function URL
+with `AWS_IAM` authorization. It exposes read-only endpoints and shares the data
+schema and access code with the pipeline.
+
+#### Azure Databricks
+
+The same API application would be hosted as a Databricks App, and the Controller
+would need a Databricks service principal or OAuth client to allow access.
+
+### 3.8 Cost
+
+#### AWS
+
+Compute is billed at the on-demand EC2 rate for a single `g6e.xlarge` instance
+from boot to shutdown:
+
+- **`g6e.xlarge`, $1.861/hr:** Fast runs process entries reliably in a
+  predictable environment.
+
+DynamoDB and Lambda are billed per request and cost very little at this volume.
+
+#### Azure Databricks
+
+Compute is billed for process run time per GPU. Given the unknowns surrounding
+hardware and performance optimizations, it will likely cost more:
+
+- **Nvidia A10, $4.90/hr:** Slow inference, exacerbated by memory constraints and
+  non-native quantization, increases billable hours.
+- **Nvidia H100, $7.00/hr:** Fastest inference, but underutilizes the GPU, and
+  is unlikely to outperform L40S at a rate that sees cost savings.
+
+Weights and kernels would be stored in Azure in addition to, or instead of,
+S3, and the output store either accepts cross-cloud writes from Azure to
+DynamoDB or is rebuilt on Azure along with the API.
+
+## 4. Conclusion
+
+It's recommended to continue hosting risk detection on AWS.
+
+The pipeline functionality and performance relies on granular control over the
+system's components, notably the GPU, runtime stack, process lifecycle, and
+cache storage. AWS grants this level on control through Batch– and minimizes
+friction by housing the input data, data store, and API on the same platform.
+
+Azure Databricks AI Runtime likely starts faster, but it does not offer
+the GPU class the pipeline was tuned for, and whether its serverless sandbox
+supports the process isolation vLLM requires is unverified. Caching weights and
+kernels may not be straightforward, and migration would require writing a new
+interface to store output data, as well as an API to expose that data to the
+Controller.
