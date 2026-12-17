@@ -25,7 +25,12 @@ from guard_ensemble.domains.config import (
     TEMPERATURE,
     TIMING_VOCABULARY,
 )
-from guard_ensemble.domains.post_process import ENTRY_TIER_SCHEMA, entry_tier
+from guard_ensemble.domains.post_process import (
+    ENTRY_TIER_SCHEMA,
+    effective_tiers,
+    entry_tier,
+    tier_names,
+)
 from guard_ensemble.domains.prompts import DomainPrompts, render
 from guard_ensemble.llm import runner
 from guard_ensemble.llm.lib import create_messages
@@ -321,9 +326,12 @@ def run(
         for row in results
     ]
     cp_errors = [";".join(row) for row in errors]
+    effective = [effective_tiers(row_results) for row_results in results]
     tiers = [
-        entry_tier(row_results, row_incomplete, row.get("age"))
-        for row, row_results, row_incomplete in zip(rows, results, incomplete)
+        entry_tier(row_effective, row_results, row_incomplete, row.get("age"))
+        for row, row_effective, row_results, row_incomplete in zip(
+            rows, effective, results, incomplete
+        )
     ]
 
     raw_keys = sorted({k for d in raw for k in d})
@@ -332,9 +340,14 @@ def run(
     def dumped(rows_: list[dict[str, GateScore]] | list[dict[str, DomainResult]]):
         return [{k: v.model_dump() for k, v in row_.items()} for row_ in rows_]
 
+    tiers_dtype = pl.Struct({key: pl.String for key in prompts})
+
     out = df.with_columns(
         pl.Series(dumped(scores)).alias("gate_scores"),
         pl.Series(dumped(results)).alias("domain_results"),
+        pl.Series([tier_names(e) for e in effective], dtype=tiers_dtype).alias(
+            "domain_tiers"
+        ),
         pl.Series(incomplete).alias("domain_incomplete"),
         pl.Series(cp_errors).alias("custom_prompt_errors"),
         pl.Series(raw, dtype=raw_dtype).alias("domain_raw"),

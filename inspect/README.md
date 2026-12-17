@@ -81,6 +81,7 @@ then a full rating for domains that pass the gate. Per-domain objects are keyed 
 - `gate_scores` (object): Gate stage output per domain
   - `tier_probs` (object): Probability of each tier (green/yellow/red) from the gate's one-token answer, renormalised over the three tier words
   - `tier_mass` (number): Total probability the gate put on tier words at all; below 0.5 is treated as an off-format answer and the domain is rated regardless
+- `domain_tiers` (object): Effective tier per domain (string|null): the rated tier raised to red when P(red) met the raise threshold; null when the rating could not be parsed
 - `domain_results` (object): Rating stage output per domain
   - `tier` (string): Domain tier (green/yellow/red, or unknown when the rating output could not be parsed)
   - `timing` (string|null): Timing of the concern, null when unscored

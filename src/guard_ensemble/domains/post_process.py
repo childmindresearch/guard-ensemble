@@ -24,6 +24,19 @@ def domain_tier(result: DomainResult) -> Tier | None:
     return Tier.red if raisable and raised_red(result) else tier
 
 
+type EffectiveTiers = Mapping[str, Tier | None]
+
+
+def effective_tiers(results: Mapping[str, DomainResult]) -> dict[str, Tier | None]:
+    return {domain: domain_tier(result) for domain, result in results.items()}
+
+
+def tier_names(effective: EffectiveTiers) -> dict[str, str | None]:
+    return {
+        domain: t.name if t is not None else None for domain, t in effective.items()
+    }
+
+
 class EntryTier(TypedDict):
     entry_tier: str
     entry_reasons: list[str]
@@ -36,9 +49,12 @@ ENTRY_TIER_SCHEMA = {
 
 
 def entry_tier(
-    results: Mapping[str, DomainResult], incomplete: bool, age: int | None
+    effective: EffectiveTiers,
+    results: Mapping[str, DomainResult],
+    incomplete: bool,
+    age: int | None,
 ) -> EntryTier:
-    domain_tiers = {domain: domain_tier(result) for domain, result in results.items()}
+    domain_tiers = dict(effective)
     raised_reasons = [
         f"red_probability:{domain}"
         for domain, tier in domain_tiers.items()

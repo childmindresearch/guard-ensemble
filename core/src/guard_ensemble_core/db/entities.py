@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, Optional, TypedDict
 from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
@@ -33,6 +33,8 @@ class LastModifiedMarker(BaseModel):
 # Source -----------------------------------------------------------------------
 
 
+type SourceName = Literal["mirror", "chat-drop"]
+
 type SourceStatus = Literal[
     "assessed",
     "incomplete",
@@ -51,7 +53,7 @@ class Source(BaseModel):
     key: str
     etag: str
     last_modified: datetime
-    source: Literal["mirror", "chat-drop"] = "mirror"
+    source: SourceName = "mirror"
     mirror_entry_id: int | None = Field(alias="_mirror_entry_id", default=None)
     mirror_user_id: int | None = Field(alias="_mirror_user_id", default=None)
     status: SourceStatus
@@ -98,6 +100,19 @@ TierName = Annotated[
 class AssessmentDomain(DomainResult):
     effective_tier: TierName | None = None
     gate: GateScore | None = None
+
+
+class AssessmentPayload(TypedDict):
+    any_guard_flagged: bool
+    status: AssessmentStatus
+    run_id: str
+    assessed_at: datetime
+    pipeline_version: str
+    prompts_version: str
+    guards: GuardVerdicts
+    domains: dict[str, AssessmentDomain]
+    domain_incomplete: bool
+    domain_errors: list[str]
 
 
 class Assessment(BaseModel):

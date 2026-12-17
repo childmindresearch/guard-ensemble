@@ -1,0 +1,153 @@
+import datetime
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+import structlog
+from guard_ensemble_core.db import entities as S
+from guard_ensemble_core.types import Tier
+
+from guard_ensemble import env
+from guard_ensemble.backends import mirror as backend
+from guard_ensemble.backends.mirror import MirrorEntry, MirrorMetadata
+from guard_ensemble.lifecycle import records, state
+from guard_ensemble.lifecycle.frame import Row, RowId
+from guard_ensemble.lifecycle.state import Invalid, Ref, Rejected, Resolved, Scored
+
+if TYPE_CHECKING:
+    from types_boto3_s3 import S3Client
+
+logger = structlog.stdlib.get_logger()
+
+type MirrorRef = Ref[MirrorMetadata, MirrorEntry]
+type FetchResult = Rejected | Invalid | Resolved[MirrorEntry]
+
+
+## Aliases
+
+
+def scan(since: datetime.datetime | None = None) -> list[MirrorMetadata]:
+    return backend.scan(since=since)
+
+
+## Resolve
+
+
+def _process_entry(
+    meta: MirrorMetadata, entry: MirrorEntry | None, research_id: int
+) -> FetchResult:
+    if entry is None:
+        return Invalid("failed_schema")
+    if research_id not in [r.research_id for r in entry.user.user_research or []]:
+        return Rejected("skipped_study")
+    if not entry.text.strip():
+        return Invalid("text")
+    return Resolved(
+        content=entry,
+        participant_code=backend.participant_code(entry, research_id),
+        rows=(Row(RowId(meta.key), entry.text),),
+    )
+
+
+def _fetch_ref(
+    s3_client: S3Client,
+    ref: MirrorRef,
+    research_id: int,
+    bucket: str = env.MIRROR_DATA_BUCKET,
+) -> FetchResult:
+    meta = ref.props
+    if not backend.is_text_entry(meta):
+        return Rejected("skipped_type")
+    entry = backend.fetch_entry(s3_client, meta, bucket=bucket)
+    return _process_entry(meta, entry, research_id)
+
+
+def resolve_refs(
+    refs: list[MirrorRef], research_id: int, bucket: str = env.MIRROR_DATA_BUCKET
+) -> list[MirrorRef]:
+    s3_client = backend.create_s3_client()
+    out = state.batch_resolve(
+        refs,
+        lambda r: _fetch_ref(s3_client, r, research_id, bucket),
+        max_workers=backend.FETCH_WORKERS,
+    )
+
+    logger.info(
+        "MIRROR_FETCH_COMPLETED",
+        message="Fetched objects from Mirror data bucket",
+        num_pending=sum(r.pending for r in out),
+        num_fetched=sum(isinstance(r.state, Resolved) for r in out),
+        num_skipped=sum(isinstance(r.state, Rejected) for r in out),
+        num_invalid=sum(isinstance(r.state, Invalid) for r in out),
+    )
+
+    return out
+
+
+## Source
+
+
+def source_tags(meta: MirrorMetadata) -> Mapping[str, Any]:
+    return {"mirror_entry_id": meta.entry_id, "mirror_user_id": meta.user_id}
+
+
+## Assessment
+
+
+def escalate(
+    tier: Tier, reasons: tuple[str, ...], flags: dict[str, bool]
+) -> tuple[Tier, tuple[str, ...]]:
+    floor = max(
+        Tier.yellow if flags["concerning"] else Tier.green,
+        Tier.red if flags["high_risk"] else Tier.green,
+    )
+    if floor <= tier:
+        return tier, reasons
+    return floor, (*reasons, "mirror_escalated")
+
+
+def to_assessment(
+    ref: MirrorRef, run_ctx: S.RunCtx, research_id: int
+) -> S.Assessment | None:
+    if not isinstance(ref.state, Scored):
+        return None
+
+    scored = ref.state
+
+    if scored.participant_code is None:
+        return None
+
+    verdicts = scored.verdicts[RowId(ref.props.key)]
+
+    if verdicts.domain is None:
+        return None
+
+    domain = verdicts.domain
+
+    entry = scored.content
+    flags = backend.flags(entry)
+    tier, reasons = escalate(domain.tier, domain.reasons, flags)
+
+    return S.Assessment(
+        participant_code=scored.participant_code,
+        mirror_entry_id=ref.props.entry_id,
+        mirror_user_id=ref.props.user_id,
+        mirror_research_id=research_id,
+        mirror_entry_date=entry.created_on,
+        mirror_entry_type=entry.entry_type,
+        mirror_key=ref.props.key,
+        mirror_pulled_at=ref.props.pulled_at,
+        mirror_source_etag=ref.props.etag,
+        mirror_source_last_modified=ref.props.last_modified,
+        mirror_flags=flags,
+        entry_tier=tier,
+        entry_reasons=list(reasons),
+        **records.payload(verdicts, domain, records.assessment_status(scored), run_ctx),
+    )
+
+
+def assessments(
+    refs: list[MirrorRef], run_ctx: S.RunCtx, research_id: int
+) -> list[S.Assessment]:
+    return [
+        a for r in refs if (a := to_assessment(r, run_ctx, research_id)) is not None
+    ]

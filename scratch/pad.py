@@ -8,8 +8,8 @@ import guard_ensemble.domains.model as domains
 import guard_ensemble.domains.post_process as pproc
 import guard_ensemble.guards.model as guards
 from guard_ensemble import db, derive, dispatch, logger, pipeline, util
+from guard_ensemble.backends import mirror
 from guard_ensemble.llm import cache, catalog, runner, worker
-from guard_ensemble.sources import mirror
 
 logger.configure_logging()
 
