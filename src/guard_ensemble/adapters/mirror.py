@@ -44,7 +44,7 @@ def _process_entry(
     return Resolved(
         content=entry,
         participant_code=backend.participant_code(entry, research_id),
-        rows=(Row(RowId(meta.key), entry.text),),
+        rows=(Row(RowId(meta.key), entry.text, entry_date=entry.created_on),),
     )
 
 

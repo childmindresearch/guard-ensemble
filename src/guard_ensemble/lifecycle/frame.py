@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any
 
 import polars as pl
@@ -29,18 +30,28 @@ class Row:
     id: RowId
     text: str
     age: int | None = None
+    entry_date: datetime | None = None
 
 
 ROW_SCHEMA = {
     "_id": pl.Struct({"key": pl.String, "loc": pl.String}),
     "text": pl.String,
     "age": pl.Int64,
+    "entry_date": pl.Datetime("us"),
 }
 
 
 def build(rows: list[Row]) -> pl.DataFrame:
     return pl.DataFrame(
-        [{"_id": asdict(r.id), "text": r.text, "age": r.age} for r in rows],
+        [
+            {
+                "_id": asdict(r.id),
+                "text": r.text,
+                "age": r.age,
+                "entry_date": r.entry_date,
+            }
+            for r in rows
+        ],
         schema=ROW_SCHEMA,
     )
 
