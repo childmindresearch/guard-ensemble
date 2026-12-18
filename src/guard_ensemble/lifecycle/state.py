@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, final
 
 from guard_ensemble_core.db import entities as S
 
@@ -31,16 +31,19 @@ type Diff = Literal["new", "changed", "retry", "clean"]
 ## State
 
 
+@final
 @dataclass(frozen=True)
 class Synced:
     """Diff showed no changes."""
 
 
+@final
 @dataclass(frozen=True)
 class Unresolved:
     """Listed in bucket, not yet fetched."""
 
 
+@final
 @dataclass(frozen=True)
 class Rejected:
     """Fetched or filtered out for a source-specific reason."""
@@ -48,6 +51,7 @@ class Rejected:
     reason: str
 
 
+@final
 @dataclass(frozen=True)
 class Invalid:
     """Body failed validation or has no usable text."""
@@ -55,6 +59,7 @@ class Invalid:
     reason: str
 
 
+@final
 @dataclass(frozen=True)
 class Resolved[C]:
     content: C
@@ -62,6 +67,7 @@ class Resolved[C]:
     rows: tuple[Row, ...]
 
 
+@final
 @dataclass(frozen=True)
 class Scored[C]:
     content: C
