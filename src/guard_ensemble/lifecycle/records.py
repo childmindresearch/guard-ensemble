@@ -6,7 +6,7 @@ from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.types import Tier
 
 from guard_ensemble import env
-from guard_ensemble.lifecycle.frame import DomainVerdict, Verdicts
+from guard_ensemble.lifecycle.frame import RowId
 from guard_ensemble.lifecycle.state import (
     Invalid,
     Props,
@@ -108,25 +108,42 @@ def sources[P: Props, C](
 ## Assessment
 
 
-def assessment_status(s: Scored[Any]) -> S.AssessmentStatus:
-    return "complete" if completion(s) == "success" else "partial"
+def assessment_bases(
+    scored: Scored[Any], run_ctx: S.RunCtx
+) -> dict[RowId, S.AssessmentBase]:
+    out: dict[RowId, S.AssessmentBase] = {}
 
+    if scored.participant_code is None:
+        return out
 
-def payload(
-    v: Verdicts, d: DomainVerdict, status: S.AssessmentStatus, run_ctx: S.RunCtx
-) -> S.AssessmentPayload:
-    return S.AssessmentPayload(
-        any_guard_flagged=any(g.flagged for _, g in v.guards.items() if g is not None),
-        status=status,
-        run_id=run_ctx.run_id,
-        assessed_at=run_ctx.started_at,
-        pipeline_version=run_ctx.pipeline_version,
-        prompts_version=run_ctx.prompts_version,
-        guards=v.guards,
-        domains=dict(d.results),
-        domain_incomplete=d.incomplete,
-        domain_errors=list(d.errors),
-    )
+    status = "complete" if completion(scored) == "success" else "partial"
+
+    for id, row_verdicts in scored.verdicts.items():
+        guards = row_verdicts.guards
+        domain = row_verdicts.domain
+
+        if domain is None:
+            continue
+
+        any_flagged = any(g.flagged for _, g in guards.items() if g is not None)
+
+        out[id] = S.AssessmentBase(
+            participant_code=scored.participant_code,
+            entry_tier=domain.tier,
+            entry_reasons=domain.reasons,
+            any_guard_flagged=any_flagged,
+            status=status,
+            run_id=run_ctx.run_id,
+            assessed_at=run_ctx.started_at,
+            pipeline_version=run_ctx.pipeline_version,
+            prompts_version=run_ctx.prompts_version,
+            guards=guards,
+            domains=dict(domain.results),
+            domain_incomplete=domain.incomplete,
+            domain_errors=list(domain.errors),
+        )
+
+    return out
 
 
 ## Run

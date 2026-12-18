@@ -108,24 +108,28 @@ def escalate(
 def to_assessment(
     ref: MirrorRef, run_ctx: S.RunCtx, research_id: int
 ) -> S.Assessment | None:
-    if not isinstance(ref.state, Scored):
-        return None
-
     scored = ref.state
 
-    if scored.participant_code is None:
+    if (not isinstance(scored, Scored)) or scored.participant_code is None:
         return None
 
     verdicts = scored.verdicts[RowId(ref.props.key)]
+    domain = verdicts.domain
 
-    if verdicts.domain is None:
+    if domain is None:
         return None
 
-    domain = verdicts.domain
+    payload = records.assessment_bases(scored, run_ctx).get(RowId(ref.props.key))
+
+    if payload is None:
+        return None
 
     entry = scored.content
     flags = backend.flags(entry)
     tier, reasons = escalate(domain.tier, domain.reasons, flags)
+
+    payload.entry_tier = tier
+    payload.entry_reasons = list(reasons)
 
     return S.Assessment(
         participant_code=scored.participant_code,
@@ -139,9 +143,7 @@ def to_assessment(
         mirror_source_etag=ref.props.etag,
         mirror_source_last_modified=ref.props.last_modified,
         mirror_flags=flags,
-        entry_tier=tier,
-        entry_reasons=list(reasons),
-        **records.payload(verdicts, domain, records.assessment_status(scored), run_ctx),
+        **payload.model_dump(exclude_unset=True),
     )
 
 

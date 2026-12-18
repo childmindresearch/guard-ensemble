@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Annotated, Literal, Optional, TypedDict
+from typing import Annotated, Literal, Optional
 from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
@@ -102,38 +102,10 @@ class AssessmentDomain(DomainResult):
     gate: GateScore | None = None
 
 
-class AssessmentPayload(TypedDict):
-    any_guard_flagged: bool
-    status: AssessmentStatus
-    run_id: str
-    assessed_at: datetime
-    pipeline_version: str
-    prompts_version: str
-    guards: GuardVerdicts
-    domains: dict[str, AssessmentDomain]
-    domain_incomplete: bool
-    domain_errors: list[str]
-
-
-class Assessment(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class AssessmentBase(BaseModel):
     schema_version: int = db_conf.SCHEMA_VERSION
 
-    # Relation
     participant_code: str
-
-    # Mirror
-    mirror_entry_id: int
-    mirror_user_id: int
-    mirror_research_id: int
-    mirror_entry_date: datetime
-    mirror_entry_type: str
-    mirror_key: str
-    mirror_pulled_at: datetime
-    mirror_source_etag: str
-    mirror_source_last_modified: datetime | None = None
-    mirror_flags: dict[str, bool | None]
 
     # Summary
     entry_tier: TierName
@@ -149,9 +121,27 @@ class Assessment(BaseModel):
 
     # Detail
     guards: GuardVerdicts
-    domains: dict[str, AssessmentDomain] = Field(default_factory=dict)
+    domains: dict[str, AssessmentDomain]
     domain_incomplete: bool
     domain_errors: list[str]
+
+
+class Assessment(AssessmentBase):
+    model_config = ConfigDict(populate_by_name=True)
+
+    kind: Literal["mirror_entry"] = "mirror_entry"
+
+    # Mirror
+    mirror_entry_id: int
+    mirror_user_id: int
+    mirror_research_id: int
+    mirror_entry_date: datetime
+    mirror_entry_type: str
+    mirror_key: str
+    mirror_pulled_at: datetime
+    mirror_source_etag: str
+    mirror_source_last_modified: datetime | None = None
+    mirror_flags: dict[str, bool | None]
 
     @property
     def pk(self) -> str:
