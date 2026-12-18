@@ -59,19 +59,9 @@ const AssessmentStatusSchema = z.literal(["complete", "partial", "superseded"]);
 
 export type AssessmentStatus = z.infer<typeof AssessmentStatusSchema>;
 
-const AssessmentSchema = z.object({
+const AssessmentBaseSchema = z.looseObject({
   schema_version: z.number().default(1),
   participant_code: z.string(),
-  mirror_entry_id: z.number(),
-  mirror_user_id: z.number(),
-  mirror_research_id: z.number(),
-  mirror_entry_date: z.iso.datetime(),
-  mirror_entry_type: z.string(),
-  mirror_key: z.string(),
-  mirror_pulled_at: z.iso.datetime(),
-  mirror_source_etag: z.string(),
-  mirror_source_last_modified: z.iso.datetime().nullish(),
-  mirror_flags: z.record(z.string(), z.boolean().nullish()),
 
   entry_tier: z.any(),
   entry_reasons: z.array(z.string()),
@@ -90,13 +80,28 @@ const AssessmentSchema = z.object({
   domain_errors: z.array(z.string()),
 });
 
+const AssessmentSchema = AssessmentBaseSchema.extend({
+  kind: z.literal("mirror_entry"),
+
+  mirror_entry_id: z.number(),
+  mirror_user_id: z.number(),
+  mirror_research_id: z.number(),
+  mirror_entry_date: z.iso.datetime(),
+  mirror_entry_type: z.string(),
+  mirror_key: z.string(),
+  mirror_pulled_at: z.iso.datetime(),
+  mirror_source_etag: z.string(),
+  mirror_source_last_modified: z.iso.datetime().nullish(),
+  mirror_flags: z.record(z.string(), z.boolean().nullish()),
+});
+
 export type Assessment = z.infer<typeof AssessmentSchema>;
 
 const AssessmentsSchema = z.array(AssessmentSchema);
 
 export type Assessments = z.infer<typeof AssessmentsSchema>;
 
-const RunSchema = z.object({
+const RunSchema = z.looseObject({
   run_id: z.string(),
   started_at: z.iso.datetime(),
   finished_at: z.iso.datetime(),

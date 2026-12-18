@@ -4,22 +4,23 @@ This document outlines the Guard Ensemble risk detection pipeline infrastructure
 hosted on AWS, and explores the possibility of porting the deployment to Azure
 Databricks with AI Runtime (formerly Serverless GPU compute).
 
-## 1. System Overview
+## 1. Current AWS Deployment
 
-Below is a short overview of the services running today.
+Below is a short overview of the production services running today.
 
 ### 1.1 Pipeline
 
-Every six hours an EventBridge Scheduler submits an AWS Batch job. Batch
-essentially provisions a `g6e.xlarge` EC2 instance (equipped with a 48GB
-Nvidia L40S GPU), which is configured to:
+The pipeline is facilitated by AWS Batch, which provides compute on demand via
+job queues. Every six hours, an EventBridge Scheduler submits a new job, and
+Batch provisions a fresh `g6e.xlarge` EC2 instance (equipped with a 48GB Nvidia
+L40S GPU). The instance is configured to:
 
 1. Pull a Docker image from ECR comprising the risk detection project and its
    dependencies
-2. Execute the `guard_ensemble` command inside a container attached that image
-3. Shut down once the command exits
+1. Execute the `guard_ensemble` program inside a container using that image
+1. Shut down once the command exits
 
-Inside the container, the `guard_ensemble` process:
+Inside the container, the `guard_ensemble` program:
 
 1. **Lists** the objects inside the Mirror research data S3 bucket
 1. **Reads** a timestamp from DynamoDB marking the most recent object the last
@@ -37,9 +38,6 @@ Inside the container, the `guard_ensemble` process:
    immutable record per row, and writes `Source`, `Assessment`, and `Run`
    records to a single DynamoDB table.
 
-Entry text only exists in the job's memory for the duration of the run.
-DynamoDB stores identifiers, timestamps, and model output.
-
 ### 1.2 API
 
 A FastAPI application is hosted as a Lambda behind a Function URL with `AWS_IAM`
@@ -48,23 +46,25 @@ given timestamp, assessments by participant, and recent pipeline runs.
 
 ### 1.3 Security
 
-- A single DynamoDB table is encrypted with a KMS key managed by the MSM account
+- The sole DynamoDB table is encrypted with a KMS key managed by the MSM account
 - Three IAM roles are scoped to isolate permissions:
   - `pipeline` reads the data bucket and model cache, reads and writes the table
   - `api` reads the table
   - `dashboard` invokes the API Lambda
 
-## 2. Workload Requirements
+## 2. Pipeline Requirements
+
+The pipeline relies on several features to function properly:
 
 | Requirement | Note |
 | --- | --- |
 | GPU with native FP8 | Model weights are quantized to FP8. Without hardware support, quantization is emulated, resulting in significantly slower processing |
 | Full control of the CUDA, PyTorch, and vLLM versions | The project is tested with `vllm>=0.34`, Python 3.14, CUDA 13, Tensorizer streaming, and versioned compile caches. Variations in the program's runtime can quickly cause issues |
-| Strict process isolation between models | vLLM engines do not reliably release GPU memory when torn down in-process |
-| Scale-to-zero compute and storage | The system is idle more than 90% of the time |
+| Strict process isolation between models | Switching models in-process is unreliable. Support for process creation and management is mandatory |
+| Scale-to-zero compute and storage | The system spends more than 90% of the day sitting idle |
 | Low-latency key-value reads | The pipeline caches Mirror entry tags in DynamoDB |
 
-## 3. Platform Comparison: Pipeline
+## 3. Platform Comparison
 
 There are two candidates in consideration for hosting the risk detection
 pipeline:
@@ -128,7 +128,12 @@ The pipeline avoids this issue with process isolation:
   the next model loads,
 - A PID file lets a new run kill a stale worker from a crashed run.
 - A reply timeout kills a hung model and marks it failed instead of blocking.
-- The container and EC2 host are fresh each run, so nothing leaks across runs.
+
+#### AWS
+
+Process isolation is fully supported.
+
+#### Azure Databricks
 
 The feasibility of a Databricks deployment hinges on whether its managed
 compute environment reliably handles process groups, signals, PID files, and
@@ -153,10 +158,10 @@ In order to circumvent this issue, model weights are serialized *once* with
 Tensorizer achieves high speed model loading by pulling weights from storage at
 *network speed* and deserializing them directly into memory.
 
-These optimizations reduced model transfer times to ~2 minutes. It's also worth
-noting that transferring this data from S3 into EC2 instances (~8.5TB/mo) is
-**zero-cost**. AWS does not consider traffic between S3 and other platform
-services as network egress.
+These optimizations reduced model transfer times to ~2 minutes. Another major
+benefit of this approach is that the data transfer from S3 to EC2 instances
+(~8.5TB/mo) is **zero-cost**. AWS does not bill traffic between S3 and other
+platform services.
 
 #### Azure Databricks
 
@@ -180,20 +185,20 @@ configuration.
 
 #### AWS
 
-As of now, cache builds are executed manually
-on a `g6e.xlarge` EC2 instance provisioned specifically for testing and
-deployment. Having the means to debug, profile, develop, and deploy the
-pipeline in an environment that matches production is a significant advantage.
+As of now, cache builds are executed manually on a `g6e.xlarge` EC2 instance
+provisioned specifically for testing and deployment. Having the means to debug,
+profile, develop, and deploy the pipeline in an environment that matches
+production is a significant advantage.
 
-These optimizations reduce run times by about 5 minutes.
+These optimizations reduce run times by about 5 minutes, which adds up to about
+10 hours of compute per month.
 
 #### Azure Databricks
 
-On Databricks it would have to be rebuilt on the A10 or H100 and
-either baked into the custom image or pulled from Azure storage onto
-ephemeral disk. Any change Databricks makes to the GPU SKU or driver
-invalidates the cache silently: the symptom is the 6 minutes of load and
-unload time growing, not an error.
+The kernel cache would have to be rebuilt on A10 or H100 compute and pulled
+from Azure storage onto ephemeral disk. It's important to note that by relying
+on Databricks to manage the compute environment, any changes or inconsistencies
+between runs invalidates the cache.
 
 ### 3.6 Storing Data
 
@@ -220,7 +225,7 @@ The pipeline would rely on a Delta table in Unity Catalog, where reads and
 writes are performed through a Spark client.
 
 Alternatively, Databricks offers managed Postgres that may be a better fit, but
-as a provisioned database it does not scale to zero the way DynamoDB on-demand
+as a provisioned database it does not scale to zero the way DynamoDB on demand
 does.
 
 Either choice calls for rebuilding the data access layer shared by the pipeline
@@ -264,9 +269,9 @@ hardware and performance optimizations, it will likely cost more:
 - **Nvidia H100, $7.00/hr:** Fastest inference, but underutilizes the GPU, and
   is unlikely to outperform L40S at a rate that sees cost savings.
 
-Weights and kernels would be stored in Azure in addition to, or instead of,
-S3, and the output store either accepts cross-cloud writes from Azure to
-DynamoDB or is rebuilt on Azure along with the API.
+Weights and kernels would be stored in Azure, and it's unclear what cost is
+associated with transferring large amounts of data each run. API hosting also
+requires a persistent service billed per hour instead of per request.
 
 ## 4. Conclusion
 
