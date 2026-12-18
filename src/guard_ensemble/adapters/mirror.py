@@ -1,5 +1,5 @@
 import datetime
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -94,15 +94,15 @@ def source_tags(meta: MirrorMetadata) -> Mapping[str, Any]:
 
 
 def escalate(
-    tier: Tier, reasons: tuple[str, ...], flags: dict[str, bool]
-) -> tuple[Tier, tuple[str, ...]]:
+    tier: Tier, reasons: Sequence[str], flags: dict[str, bool]
+) -> tuple[Tier, list[str]]:
     floor = max(
         Tier.yellow if flags["concerning"] else Tier.green,
         Tier.red if flags["high_risk"] else Tier.green,
     )
     if floor <= tier:
-        return tier, reasons
-    return floor, (*reasons, "mirror_escalated")
+        return tier, list(reasons)
+    return floor, [*reasons, "mirror_escalated"]
 
 
 def to_assessment(
@@ -110,41 +110,33 @@ def to_assessment(
 ) -> S.Assessment | None:
     scored = ref.state
 
-    if (not isinstance(scored, Scored)) or scored.participant_code is None:
+    if not isinstance(scored, Scored):
         return None
 
-    verdicts = scored.verdicts[RowId(ref.props.key)]
-    domain = verdicts.domain
+    base = records.assessment_base(scored, RowId(ref.props.key), run_ctx)
 
-    if domain is None:
-        return None
-
-    payload = records.assessment_bases(scored, run_ctx).get(RowId(ref.props.key))
-
-    if payload is None:
+    if base is None:
         return None
 
     entry = scored.content
     flags = backend.flags(entry)
-    tier, reasons = escalate(domain.tier, domain.reasons, flags)
+    tier, reasons = escalate(base.entry_tier, base.entry_reasons, flags)
 
-    payload.entry_tier = tier
-    payload.entry_reasons = list(reasons)
-
-    return S.Assessment(
-        participant_code=scored.participant_code,
-        mirror_entry_id=ref.props.entry_id,
-        mirror_user_id=ref.props.user_id,
-        mirror_research_id=research_id,
-        mirror_entry_date=entry.created_on,
-        mirror_entry_type=entry.entry_type,
-        mirror_key=ref.props.key,
-        mirror_pulled_at=ref.props.pulled_at,
-        mirror_source_etag=ref.props.etag,
-        mirror_source_last_modified=ref.props.last_modified,
-        mirror_flags=flags,
-        **payload.model_dump(exclude_unset=True),
-    )
+    return S.Assessment.model_validate({
+        **dict(base),
+        "entry_tier": tier,
+        "entry_reasons": reasons,
+        "mirror_entry_id": ref.props.entry_id,
+        "mirror_user_id": ref.props.user_id,
+        "mirror_research_id": research_id,
+        "mirror_entry_date": entry.created_on,
+        "mirror_entry_type": entry.entry_type,
+        "mirror_key": ref.props.key,
+        "mirror_pulled_at": ref.props.pulled_at,
+        "mirror_source_etag": ref.props.etag,
+        "mirror_source_last_modified": ref.props.last_modified,
+        "mirror_flags": flags,
+    })
 
 
 def assessments(

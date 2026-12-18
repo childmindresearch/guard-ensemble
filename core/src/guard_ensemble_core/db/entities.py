@@ -121,7 +121,7 @@ class AssessmentBase(BaseModel):
 
     # Detail
     guards: GuardVerdicts
-    domains: dict[str, AssessmentDomain]
+    domains: dict[str, AssessmentDomain] = Field(default_factory=dict)
     domain_incomplete: bool
     domain_errors: list[str]
 
