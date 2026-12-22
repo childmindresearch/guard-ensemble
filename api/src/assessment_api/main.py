@@ -16,7 +16,7 @@ app = FastAPI()
 
 
 @app.get("/risk")
-def fetch_risk(since: datetime | None = None) -> list[S.Assessment]:
+def fetch_risk(since: datetime | None = None) -> list[S.AnyAssessment]:
     start = time.monotonic()
     data = db_queries.risk_assessments(table, since=since)
     print(f"query took {time.monotonic() - start}s")
@@ -24,12 +24,12 @@ def fetch_risk(since: datetime | None = None) -> list[S.Assessment]:
 
 
 @app.get("/assessments/{participant_code}")
-def fetch_assessments(participant_code: str):
+def fetch_assessments(participant_code: str) -> list[S.AnyAssessment]:
     return db_queries.assessments_by_participant_code(table, participant_code)
 
 
 @app.get("/runs")
-def fetch_jobs(limit: int):
+def fetch_jobs(limit: int) -> list[S.Run]:
     return db_queries.runs(table, limit=limit)
 
 

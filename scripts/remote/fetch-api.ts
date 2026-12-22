@@ -81,7 +81,7 @@ const AssessmentBaseSchema = z.looseObject({
 });
 
 const AssessmentSchema = AssessmentBaseSchema.extend({
-  kind: z.literal("mirror_entry"),
+  source_name: z.literal("mirror"),
 
   mirror_entry_id: z.number(),
   mirror_user_id: z.number(),
@@ -97,9 +97,37 @@ const AssessmentSchema = AssessmentBaseSchema.extend({
 
 export type Assessment = z.infer<typeof AssessmentSchema>;
 
-const AssessmentsSchema = z.array(AssessmentSchema);
+const PromptAssessmentSchema = AssessmentBaseSchema.extend({
+  source_name: z.literal("bucket-drop"),
+
+  prompt_submission_id: z.string(),
+  prompt_service: z.string(),
+  prompt_timestamp: z.iso.datetime(),
+  prompt_text_sha256: z.string(),
+  prompt_n_chars: z.number(),
+  prompt_key: z.string(),
+  prompt_loc: z.string(),
+  prompt_source_etag: z.string(),
+  prompt_source_last_modified: z.iso.datetime().nullish(),
+});
+
+export type PromptAssessment = z.infer<typeof PromptAssessmentSchema>;
+
+const AnyAssessmentSchema = z.discriminatedUnion("source_name", [
+  AssessmentSchema,
+  PromptAssessmentSchema,
+]);
+
+export type AnyAssessment = z.infer<typeof AnyAssessmentSchema>;
+
+const AssessmentsSchema = z.array(AnyAssessmentSchema);
 
 export type Assessments = z.infer<typeof AssessmentsSchema>;
+
+const SourceRunCountsSchema = z.looseObject({
+  n_listed: z.number(),
+  n_fetched: z.number(),
+});
 
 const RunSchema = z.looseObject({
   run_id: z.string(),
@@ -113,11 +141,14 @@ const RunSchema = z.looseObject({
   n_changed: z.number(),
   n_deleted: z.number(),
   n_fetched: z.number(),
+  n_prompts: z.number().optional(),
+  n_deduplicated: z.number().optional(),
   n_invalid: z.number(),
   n_unlinked: z.number(),
   n_written: z.number(),
   n_failed: z.number(),
   n_superseded: z.number(),
+  by_source: z.record(z.string(), SourceRunCountsSchema).optional(),
   tier_counts: z.record(z.string(), z.number()),
   guard_failures: z.array(z.string()),
   domain_failed: z.boolean(),

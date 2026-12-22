@@ -30,9 +30,11 @@ def index_refs[P: Props, C](
         **db_queries.sources_by_status(table, "failed"),
         **db_queries.sources_by_status(table, "incomplete"),
     }
-    lookup = [m.key for m in listing if m.key not in unresolved]
+    lookup = [
+        (m.source, m.key) for m in listing if (m.source, m.key) not in unresolved
+    ]
     sources = {**unresolved, **db_queries.sources_by_keys(table, lookup)}
-    return [state.into_ref(m, sources.get(m.key), init_all) for m in listing]
+    return [state.into_ref(m, sources.get((m.source, m.key)), init_all) for m in listing]
 
 
 def next_marker[P: Props, C](refs: list[Ref[P, C]]) -> S.LastModifiedMarker:
@@ -44,7 +46,7 @@ def next_marker[P: Props, C](refs: list[Ref[P, C]]) -> S.LastModifiedMarker:
 
 
 def mirror_refs(table: Table, rebuild: bool) -> list[mirror.MirrorRef]:
-    marker = db_queries.get_last_modified_marker(table)
+    marker = db_queries.get_last_modified_marker(table, source="mirror")
     listing = mirror.scan(since=marker.value)
     return index_refs(table, listing, init_all=rebuild)
 
@@ -107,11 +109,15 @@ def run(*, rebuild: bool = False) -> S.Run:
 
     resolved = mirror.resolve_refs(listed, env.MIRROR_RESEARCH_ID)
 
-    combined_df = dispatch.run_all(frame.build(state.keep_rows(resolved)), ctx)
-    scored = state.map_scored(resolved, frame.verdicts(combined_df))
+    rows = state.keep_rows(resolved)
+    if rows:
+        combined_df = dispatch.run_all(frame.build(rows), ctx)
+        scored = state.map_scored(resolved, frame.verdicts(combined_df))
+    else:
+        scored = resolved
 
     run = persist_mirror(table, ctx, scored, rebuild)
 
-    db_commands.put_last_modified_marker(table, next_marker(scored))
+    db_commands.put_last_modified_marker(table, next_marker(scored), source="mirror")
 
     return run

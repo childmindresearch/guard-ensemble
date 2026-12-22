@@ -50,13 +50,22 @@ def _query_items(
 
 
 def _batch_get_items(
-    table: Table, keys: Iterable[dict[str, Any]]
+    table: Table,
+    keys: Iterable[dict[str, Any]],
+    *,
+    projection_expression: str | None = None,
+    expression_attribute_names: dict[str, str] | None = None,
 ) -> Iterator[dict[str, Any]]:
     client = table.meta.client
     max_retries = db_conf.BATCH_GET_MAX_RETRIES
 
     for chunk in batched(keys, db_conf.BATCH_GET_MAX_KEYS):
-        request: dict[str, Any] = {table.name: {"Keys": list(chunk)}}
+        table_req: dict[str, Any] = {"Keys": list(chunk)}
+        if projection_expression is not None:
+            table_req["ProjectionExpression"] = projection_expression
+        if expression_attribute_names is not None:
+            table_req["ExpressionAttributeNames"] = expression_attribute_names
+        request: dict[str, Any] = {table.name: table_req}
         for attempt in range(1, max_retries + 2):
             resp = client.batch_get_item(RequestItems=request)
             yield from resp.get("Responses", {}).get(table.name, [])
@@ -80,8 +89,10 @@ def _batch_get_items(
 # Markers ----------------------------------------------------------------------
 
 
-def get_last_modified_marker(table: Table) -> S.LastModifiedMarker:
-    db_key = db_lib.last_modified_marker_key()
+def get_last_modified_marker(
+    table: Table, source: S.SourceName = "mirror"
+) -> S.LastModifiedMarker:
+    db_key = db_lib.last_modified_marker_key(source)
     item = table.get_item(Key=db_key).get("Item", {})
     return S.LastModifiedMarker.model_validate(item)
 
@@ -89,18 +100,26 @@ def get_last_modified_marker(table: Table) -> S.LastModifiedMarker:
 # Sources ----------------------------------------------------------------------
 
 
-def sources_by_status(table: Table, status: S.SourceStatus) -> dict[str, S.Source]:
+type SourceKey = tuple[S.SourceName, str]
+
+
+def sources_by_status(
+    table: Table, status: S.SourceStatus
+) -> dict[SourceKey, S.Source]:
     status_cond = Key("status").eq(status)
     kind_cond = Key("item_kind").eq("source")
     cond = status_cond & kind_cond
 
     items = _query_items(table, IndexName="status-gsi", KeyConditionExpression=cond)
-    return {s.key: s for s in db_lib.validate_all(S.Source, items)}
+    return {(s.source, s.key): s for s in db_lib.validate_all(S.Source, items)}
 
 
-def sources_by_keys(table: Table, keys: list[str]) -> dict[str, S.Source]:
+def sources_by_keys(
+    table: Table, keys: Iterable[SourceKey]
+) -> dict[SourceKey, S.Source]:
     unique_keys = list(dict.fromkeys(keys))
-    items = list(_batch_get_items(table, map(db_lib.source_key, unique_keys)))
+    db_keys = (db_lib.source_key(source, key) for source, key in unique_keys)
+    items = list(_batch_get_items(table, db_keys))
     sources = list(db_lib.validate_all(S.Source, items))
 
     logger.info(
@@ -110,25 +129,52 @@ def sources_by_keys(table: Table, keys: list[str]) -> dict[str, S.Source]:
         num_found=len(sources),
         num_invalid=len(items) - len(sources),
     )
-    return {s.key: s for s in sources}
+    return {(s.source, s.key): s for s in sources}
 
 
 # Assessments ------------------------------------------------------------------
 
 
+def existing_assessments_by_keys(
+    table: Table, keys: Iterable[S.AssessmentKey]
+) -> dict[S.AssessmentKey, S.ExistingAssessment]:
+    unique_keys = list(dict.fromkeys(keys))
+    db_keys = ({"pk": pk, "sk": sk} for pk, sk in unique_keys)
+    items = list(
+        _batch_get_items(
+            table,
+            db_keys,
+            projection_expression="pk, sk, #s, prompts_version",
+            expression_attribute_names={"#s": "status"},
+        )
+    )
+    found = list(db_lib.validate_all(S.ExistingAssessment, items))
+
+    logger.info(
+        "DB_BATCH_GET_COMPLETED",
+        type="ExistingAssessment",
+        num_requested=len(unique_keys),
+        num_found=len(found),
+        num_invalid=len(items) - len(found),
+    )
+    return {(a.pk, a.sk): a for a in found}
+
+
 def _assessments_by_tier(
     table: Table, tier: Tier, *, since: datetime | None = None
-) -> list[S.Assessment]:
+) -> list[S.AnyAssessment]:
     cond = Key("entry_tier").eq(tier.name)
     if since:
         cond = cond & Key("assessed_at").gte(util.iso_utc(since))
     items = _query_items(table, IndexName="tier-gsi", KeyConditionExpression=cond)
-    return list(db_lib.validate_all(S.Assessment, items))
+    return list(
+        db_lib.validate_with(S.ANY_ASSESSMENT_ADAPTER, items, type_name="AnyAssessment")
+    )
 
 
 def risk_assessments(
     table: Table, *, since: datetime | None = None
-) -> list[S.Assessment]:
+) -> list[S.AnyAssessment]:
     red_as = _assessments_by_tier(table, Tier.red, since=since)
     yellow_as = _assessments_by_tier(table, Tier.yellow, since=since)
     return red_as + yellow_as
@@ -136,10 +182,12 @@ def risk_assessments(
 
 def assessments_by_participant_code(
     table: Table, participant_code: str
-) -> list[S.Assessment]:
+) -> list[S.AnyAssessment]:
     cond = Key("pk").eq(f"{db_conf.ASSESSMENT_PK_PREFIX}{participant_code}")
     items = _query_items(table, KeyConditionExpression=cond)
-    return list(db_lib.validate_all(S.Assessment, items))
+    return list(
+        db_lib.validate_with(S.ANY_ASSESSMENT_ADAPTER, items, type_name="AnyAssessment")
+    )
 
 
 # Runs -------------------------------------------------------------------------

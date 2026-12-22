@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -61,10 +61,19 @@ class Invalid:
 
 @final
 @dataclass(frozen=True)
+class Deduplicated:
+    """All rows were already assessed; no model dispatch needed."""
+
+    n_skipped: int
+
+
+@final
+@dataclass(frozen=True)
 class Resolved[C]:
     content: C
     participant_code: str | None
     rows: tuple[Row, ...]
+    n_skipped: int = 0
 
 
 @final
@@ -73,9 +82,12 @@ class Scored[C]:
     content: C
     participant_code: str | None
     verdicts: Mapping[RowId, Verdicts]
+    n_skipped: int = 0
 
 
-type State[C] = Synced | Unresolved | Rejected | Invalid | Resolved[C] | Scored[C]
+type State[C] = (
+    Synced | Unresolved | Rejected | Invalid | Deduplicated | Resolved[C] | Scored[C]
+)
 
 
 ## Ref
@@ -137,6 +149,25 @@ def batch_resolve[P: Props, C](
     return [with_state(r, states[r.key]) if r.pending else r for r in refs]
 
 
+def skip_rows[P: Props, C](
+    refs: list[Ref[P, C]], skip_ids: AbstractSet[RowId]
+) -> list[Ref[P, C]]:
+    out: list[Ref[P, C]] = []
+    for r in refs:
+        if not isinstance(r.state, Resolved):
+            out.append(r)
+            continue
+        kept = tuple(row for row in r.state.rows if row.id not in skip_ids)
+        skipped = r.state.n_skipped + (len(r.state.rows) - len(kept))
+        if not kept:
+            out.append(with_state(r, Deduplicated(n_skipped=skipped)))
+        elif skipped != r.state.n_skipped:
+            out.append(with_state(r, replace(r.state, rows=kept, n_skipped=skipped)))
+        else:
+            out.append(r)
+    return out
+
+
 ## Score
 
 
@@ -154,6 +185,7 @@ def apply_scored[C](state: State[C], verdicts: Mapping[RowId, Verdicts]) -> Stat
         content=state.content,
         participant_code=state.participant_code,
         verdicts={i: verdicts[i] for i in ids},
+        n_skipped=state.n_skipped,
     )
 
 

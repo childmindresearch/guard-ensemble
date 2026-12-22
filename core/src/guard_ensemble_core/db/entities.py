@@ -1,8 +1,18 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Discriminator,
+    Field,
+    PlainSerializer,
+    Tag,
+    TypeAdapter,
+)
 
 from guard_ensemble_core import util
 from guard_ensemble_core.db import config as db_conf
@@ -33,10 +43,11 @@ class LastModifiedMarker(BaseModel):
 # Source -----------------------------------------------------------------------
 
 
-type SourceName = Literal["mirror", "chat-drop"]
+type SourceName = Literal["mirror", "bucket-drop"]
 
 type SourceStatus = Literal[
     "assessed",
+    "deduplicated",
     "incomplete",
     "failed",
     "skipped_type",
@@ -70,6 +81,9 @@ class Source(BaseModel):
 # Assessment --------------------------------------------------------------------
 
 
+type AssessmentKey = tuple[str, str]
+
+
 def assessment_pk(participant_code: str) -> str:
     return f"{db_conf.ASSESSMENT_PK_PREFIX}{participant_code}"
 
@@ -78,7 +92,21 @@ def assessment_sk(entry_date: datetime, entry_id: int) -> str:
     return f"{db_conf.ASSESSMENT_SK_PREFIX}{util.iso_utc(entry_date)}#{entry_id}"
 
 
+def prompt_assessment_sk(timestamp: datetime, service: str, text_sha256: str) -> str:
+    return (
+        f"{db_conf.PROMPT_ASSESSMENT_SK_PREFIX}"
+        f"{util.iso_utc(timestamp)}#{service}#{text_sha256[:16]}"
+    )
+
+
 type AssessmentStatus = Literal["complete", "partial", "superseded"]
+
+
+class ExistingAssessment(BaseModel):
+    pk: str
+    sk: str
+    status: AssessmentStatus
+    prompts_version: str
 
 
 def _tier_name(tier: Tier) -> str:
@@ -129,7 +157,7 @@ class AssessmentBase(BaseModel):
 class Assessment(AssessmentBase):
     model_config = ConfigDict(populate_by_name=True)
 
-    kind: Literal["mirror_entry"] = "mirror_entry"
+    source_name: Literal["mirror"] = "mirror"
 
     # Mirror
     mirror_entry_id: int
@@ -152,6 +180,48 @@ class Assessment(AssessmentBase):
         return assessment_sk(self.mirror_entry_date, self.mirror_entry_id)
 
 
+class PromptAssessment(AssessmentBase):
+    model_config = ConfigDict(populate_by_name=True)
+
+    source_name: Literal["bucket-drop"] = "bucket-drop"
+
+    # Prompt
+    prompt_submission_id: str
+    prompt_service: str
+    prompt_timestamp: datetime
+    prompt_text_sha256: str
+    prompt_n_chars: int
+    prompt_key: str
+    prompt_loc: str
+    prompt_source_etag: str
+    prompt_source_last_modified: datetime | None = None
+
+    @property
+    def pk(self) -> str:
+        return assessment_pk(self.participant_code)
+
+    @property
+    def sk(self) -> str:
+        return prompt_assessment_sk(
+            self.prompt_timestamp, self.prompt_service, self.prompt_text_sha256
+        )
+
+
+def _assessment_source_name(v: Any) -> str:
+    if isinstance(v, Mapping):
+        return v.get("source_name") or "mirror"
+    return getattr(v, "source_name", None) or "mirror"
+
+
+type AnyAssessment = Annotated[
+    Annotated[Assessment, Tag("mirror")]
+    | Annotated[PromptAssessment, Tag("bucket-drop")],
+    Discriminator(_assessment_source_name),
+]
+
+ANY_ASSESSMENT_ADAPTER: TypeAdapter[AnyAssessment] = TypeAdapter(AnyAssessment)
+
+
 # Run --------------------------------------------------------------------------
 
 
@@ -162,17 +232,25 @@ class RunCtx(BaseModel):
     prompts_version: str
 
 
+class SourceRunCounts(BaseModel):
+    n_listed: int = 0
+    n_fetched: int = 0
+
+
 class RunCounts(BaseModel):
     n_listed: int = 0
     n_new: int = 0
     n_changed: int = 0
     n_deleted: int = 0
     n_fetched: int = 0
+    n_prompts: int = 0
+    n_deduplicated: int = 0
     n_invalid: int = 0
     n_unlinked: int = 0
     n_written: int = 0
     n_failed: int = 0
     n_superseded: int = 0
+    by_source: dict[SourceName, SourceRunCounts] = Field(default_factory=dict)
     tier_counts: dict[str, int] = Field(default_factory=dict)
     guard_failures: list[str] = Field(default_factory=list)
     domain_failed: bool = False

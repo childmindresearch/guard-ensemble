@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -15,8 +16,10 @@ logger = structlog.stdlib.get_logger()
 ## Markers
 
 
-def put_last_modified_marker(table: Table, marker: S.LastModifiedMarker):
-    db_key = db_lib.last_modified_marker_key()
+def put_last_modified_marker(
+    table: Table, marker: S.LastModifiedMarker, source: S.SourceName = "mirror"
+):
+    db_key = db_lib.last_modified_marker_key(source)
     item = db_lib.unpack_entity(marker, db_key)
     table.put_item(Item=item)
 
@@ -40,7 +43,7 @@ def put_sources(table: Table, sources: list[S.Source], overwrite: bool = False) 
                 ":incomplete": "incomplete",
             }
         try:
-            db_keys = db_lib.source_key(src.key)
+            db_keys = db_lib.source_key(src.source, src.key)
             item = db_lib.unpack_entity(src, db_keys, item_kind="source")
             table.put_item(Item=item, **kwargs)
             written += 1
@@ -51,6 +54,7 @@ def put_sources(table: Table, sources: list[S.Source], overwrite: bool = False) 
                 "DB_PUT_DISMISSED",
                 message="Source already exists for ETag",
                 type="Source",
+                source=src.source,
                 key=src.key,
                 etag=src.etag,
             )
@@ -69,7 +73,7 @@ def put_sources(table: Table, sources: list[S.Source], overwrite: bool = False) 
 ## Assessment Items
 
 
-def put_assessments(table: Table, entities: list[S.Assessment]) -> int:
+def put_assessments(table: Table, entities: Sequence[S.AnyAssessment]) -> int:
     n = 0
     for a in entities:
         try:
@@ -87,9 +91,11 @@ def put_assessments(table: Table, entities: list[S.Assessment]) -> int:
 
             logger.warning(
                 "DB_PUT_FAILED",
-                message="Newer Assessment exists for Mirror entry",
+                message="Newer Assessment exists for item",
                 type="Assessment",
-                mirror_entry_id=a.mirror_entry_id,
+                source_name=a.source_name,
+                pk=a.pk,
+                sk=a.sk,
             )
 
     logger.info(

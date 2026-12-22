@@ -7,29 +7,40 @@ from enum import Enum
 from typing import Any
 
 import structlog
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from guard_ensemble_core import util
 from guard_ensemble_core.db import config as db_conf
+from guard_ensemble_core.db import entities as S
 
 logger = structlog.stdlib.get_logger()
 
 ## Keys
 
 
-def last_modified_marker_key():
+def last_modified_marker_key(source: S.SourceName = "mirror") -> dict[str, str]:
+    match source:
+        case "mirror":
+            pk = db_conf.LAST_MODIFIED_MARKER_PK
+        case "bucket-drop":
+            pk = db_conf.LAST_MODIFIED_MARKER_BUCKET_DROP_PK
     return {
-        "pk": db_conf.LAST_MODIFIED_MARKER_PK,
+        "pk": pk,
         "sk": db_conf.LAST_MODIFIED_MARKER_SK,
     }
 
 
-def source_pk(key: str) -> str:
-    return f"{db_conf.SOURCE_MIRROR_PK_PREFIX}{key}"
+def source_pk(source: S.SourceName, key: str) -> str:
+    match source:
+        case "mirror":
+            prefix = db_conf.SOURCE_MIRROR_PK_PREFIX
+        case "bucket-drop":
+            prefix = db_conf.SOURCE_BUCKET_DROP_PK_PREFIX
+    return f"{prefix}{key}"
 
 
-def source_key(key: str) -> dict[str, str]:
-    return {"pk": source_pk(key), "sk": db_conf.SOURCE_SK}
+def source_key(source: S.SourceName, key: str) -> dict[str, str]:
+    return {"pk": source_pk(source, key), "sk": db_conf.SOURCE_SK}
 
 
 def run_key(run_id: str, started_at: datetime) -> dict[str, str]:
@@ -74,6 +85,25 @@ def unpack_entity(
 
 
 ## Safety
+
+
+def validate_with[T](
+    adapter: TypeAdapter[T], items: Iterable[object], *, type_name: str
+) -> Iterator[T]:
+    def _log(e: ValidationError, _: object) -> None:
+        logger.error(
+            "DB_VALIDATION_FAILED",
+            message="Invalid entity returned from database",
+            type=type_name,
+            errors=json.loads(e.json(include_url=False, include_input=False)),
+        )
+
+    return util.safe_map(
+        adapter.validate_python,
+        items,
+        catch=ValidationError,
+        on_error=_log,
+    )
 
 
 def validate_all[M: BaseModel](model: type[M], items: Iterable[object]) -> Iterator[M]:

@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,6 +8,7 @@ from guard_ensemble_core.types import Tier
 from guard_ensemble import env
 from guard_ensemble.lifecycle.frame import RowId
 from guard_ensemble.lifecycle.state import (
+    Deduplicated,
     Invalid,
     Props,
     Ref,
@@ -53,6 +54,8 @@ def source_status(r: Ref[Any, Any]) -> S.SourceStatus | None:
             return "skipped_type"
         case Invalid():
             return "invalid"
+        case Deduplicated():
+            return "deduplicated"
         case Unresolved() | Resolved():
             # Pending but the run never got it through dispatch: retry next run.
             return "failed"
@@ -162,16 +165,49 @@ def domain_failed(refs: list[Ref[Any, Any]]) -> bool:
     )
 
 
-def tier_counts(assessments: list[S.Assessment]) -> dict[str, int]:
+def tier_counts(assessments: Sequence[S.AnyAssessment]) -> dict[str, int]:
     counts = {t.name: 0 for t in Tier}
     for a in assessments:
         counts[a.entry_tier.name] += 1
     return counts
 
 
+def _prompt_count(r: Ref[Any, Any]) -> int:
+    if r.props.source != "bucket-drop":
+        return 0
+    match r.state:
+        case Deduplicated(n_skipped=n):
+            return n
+        case Resolved(rows=rows, n_skipped=n):
+            return len(rows) + n
+        case Scored(verdicts=verdicts, n_skipped=n):
+            return len(verdicts) + n
+        case _:
+            return 0
+
+
+def _skipped_count(r: Ref[Any, Any]) -> int:
+    match r.state:
+        case Deduplicated(n_skipped=n) | Resolved(n_skipped=n) | Scored(n_skipped=n):
+            return n
+        case _:
+            return 0
+
+
+def _by_source(refs: list[Ref[Any, Any]]) -> dict[S.SourceName, S.SourceRunCounts]:
+    counts: dict[S.SourceName, S.SourceRunCounts] = {}
+    for r in refs:
+        src = r.props.source
+        entry = counts.setdefault(src, S.SourceRunCounts())
+        entry.n_listed += 1
+        if isinstance(r.state, Deduplicated | Resolved | Scored):
+            entry.n_fetched += 1
+    return counts
+
+
 def run_counts(
     refs: list[Ref[Any, Any]],
-    assessments: list[S.Assessment],
+    assessments: Sequence[S.AnyAssessment],
     *,
     n_written: int = 0,
     n_superseded: int = 0,
@@ -181,12 +217,15 @@ def run_counts(
         n_listed=len(refs),
         n_new=sum(r.diff == "new" for r in refs),
         n_changed=sum(r.diff == "changed" for r in refs),
-        n_fetched=sum(isinstance(s, Resolved | Scored) for s in states),
+        n_fetched=sum(isinstance(s, Deduplicated | Resolved | Scored) for s in states),
+        n_prompts=sum(_prompt_count(r) for r in refs),
+        n_deduplicated=sum(_skipped_count(r) for r in refs),
         n_invalid=sum(isinstance(s, Invalid) for s in states),
         n_unlinked=sum(s.participant_code is None for s in _scored(refs)),
         n_written=n_written,
         n_failed=sum(source_status(r) == "failed" for r in refs),
         n_superseded=n_superseded,
+        by_source=_by_source(refs),
         tier_counts=tier_counts(assessments),
         guard_failures=guard_failures(refs),
         domain_failed=domain_failed(refs),
