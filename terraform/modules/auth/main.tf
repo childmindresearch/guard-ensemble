@@ -6,6 +6,10 @@ data "aws_secretsmanager_secret" "mirror_data_access" {
   name = var.mirror_data_access_secret_name
 }
 
+data "aws_s3_bucket" "bucket_drop" {
+  bucket = var.bucket_drop_data_bucket_name
+}
+
 # Pipeline Policy --------------------------------------------------------------
 
 data "aws_iam_policy_document" "pipeline_assume" {
@@ -80,6 +84,18 @@ data "aws_iam_policy_document" "pipeline" {
     sid       = "MirrorDataAccessSecret"
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [data.aws_secretsmanager_secret.mirror_data_access.arn]
+  }
+
+  statement {
+    sid       = "ChatDropData"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = [data.aws_s3_bucket.bucket_drop.arn]
+  }
+
+  statement {
+    sid       = "ChatDropDataObjects"
+    actions   = ["s3:GetObject"]
+    resources = ["${data.aws_s3_bucket.bucket_drop.arn}/*"]
   }
 }
 

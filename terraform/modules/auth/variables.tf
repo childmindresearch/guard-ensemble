@@ -22,6 +22,10 @@ variable "mirror_data_access_secret_name" {
   type = string
 }
 
+variable "bucket_drop_data_bucket_name" {
+  type = string
+}
+
 variable "api_name" {
   type = string
 }

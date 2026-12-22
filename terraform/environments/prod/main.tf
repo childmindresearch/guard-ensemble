@@ -12,6 +12,11 @@ variable "mirror_data_access_secret_name" {
   default = "msm-controller-mirror-data-access"
 }
 
+variable "bucket_drop_data_bucket_name" {
+  type    = string
+  default = "bucket-drop-prod-data"
+}
+
 data "aws_caller_identity" "current" {}
 
 data "aws_iam_role" "devbox" {
@@ -42,6 +47,7 @@ module "auth" {
   model_cache_bucket_arn         = module.storage.model_cache_bucket_arn
   main_table_arn                 = module.storage.main_table_arn
   api_name                       = local.api_name
+  bucket_drop_data_bucket_name   = var.bucket_drop_data_bucket_name
 }
 
 module "api" {
