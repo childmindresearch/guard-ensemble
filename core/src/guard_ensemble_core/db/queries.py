@@ -70,10 +70,9 @@ def _batch_get_items(
             resp = client.batch_get_item(RequestItems=request)
             yield from resp.get("Responses", {}).get(table.name, [])
 
-            request = resp.get("UnprocessedKeys") or {}
+            request = resp["UnprocessedKeys"]
             if not request:
                 break
-
             n = len(request[table.name]["Keys"])
             if attempt > max_retries:
                 raise RuntimeError(
@@ -135,9 +134,9 @@ def sources_by_keys(
 # Assessments ------------------------------------------------------------------
 
 
-def existing_assessments_by_keys(
+def assessment_digests_by_keys(
     table: Table, keys: Iterable[S.AssessmentKey]
-) -> dict[S.AssessmentKey, S.ExistingAssessment]:
+) -> dict[S.AssessmentKey, S.AssessmentDigest]:
     unique_keys = list(dict.fromkeys(keys))
     db_keys = ({"pk": pk, "sk": sk} for pk, sk in unique_keys)
     items = list(
@@ -148,11 +147,11 @@ def existing_assessments_by_keys(
             expression_attribute_names={"#s": "status"},
         )
     )
-    found = list(db_lib.validate_all(S.ExistingAssessment, items))
+    found = list(db_lib.validate_all(S.AssessmentDigest, items))
 
     logger.info(
         "DB_BATCH_GET_COMPLETED",
-        type="ExistingAssessment",
+        type="AssessmentDigest",
         num_requested=len(unique_keys),
         num_found=len(found),
         num_invalid=len(items) - len(found),

@@ -102,7 +102,7 @@ def prompt_assessment_sk(timestamp: datetime, service: str, text_sha256: str) ->
 type AssessmentStatus = Literal["complete", "partial", "superseded"]
 
 
-class ExistingAssessment(BaseModel):
+class AssessmentDigest(BaseModel):
     pk: str
     sk: str
     status: AssessmentStatus
@@ -186,6 +186,7 @@ class PromptAssessment(AssessmentBase):
     source_name: Literal["bucket-drop"] = "bucket-drop"
 
     # Prompt
+    prompt_study_id: str
     prompt_submission_id: str
     prompt_service: str
     prompt_timestamp: datetime

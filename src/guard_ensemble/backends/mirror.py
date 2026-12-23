@@ -2,7 +2,7 @@
 import json
 import re
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 import boto3
 import structlog
@@ -179,7 +179,7 @@ def convert_pulled_at(listing: list[dict]):
     ]
 
 
-def re_dict(pattern: re.Pattern[str], string: str):
+def re_dict(pattern: re.Pattern[str], string: str) -> dict[str, Any] | None:
     result = pattern.search(string)
     return result.groupdict() if result else None
 
