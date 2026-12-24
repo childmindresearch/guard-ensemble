@@ -6,12 +6,12 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 
 import boto3
-import guard_ensemble_core.chat_schemas as T
 import structlog
 from botocore.config import Config
 from pydantic import BaseModel, Field, ValidationError
 
 from guard_ensemble import env
+from guard_ensemble.backends.bucket_drop import data as T
 
 logger = structlog.stdlib.get_logger()
 
