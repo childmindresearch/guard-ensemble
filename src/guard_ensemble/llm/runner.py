@@ -18,7 +18,11 @@ logger = structlog.stdlib.get_logger()
 
 LOG_DIR = PACKAGE_DIR / "logs"
 PIDFILE = Path("/tmp/guard-ensemble-worker.pid")
-WORKER_LOG = os.environ.get("GUARD_ENSEMBLE_WORKER_LOG", "file")
+
+
+def _worker_log() -> str:
+    return os.environ.get("GUARD_ENSEMBLE_WORKER_LOG", "file")
+
 
 _proc: subprocess.Popen | None = globals().get("_proc")
 _model: str | None = globals().get("_model")
@@ -42,7 +46,7 @@ def load(model: Model) -> None:
     _kill_stale()
 
     env = os.environ.copy()
-    if WORKER_LOG == "stderr":
+    if _worker_log() == "stderr":
         _log = None
         env["TQDM_DISABLE"] = "1"
     else:
@@ -215,7 +219,7 @@ def _kill_group(
 def _tail(lines: int = 30) -> str:
     if _model is None:
         return ""
-    if WORKER_LOG == "stderr":
+    if _worker_log() == "stderr":
         return "(worker output was streamed to stderr; see the log stream above)"
     try:
         return "\n".join((LOG_DIR / f"{_model}.log").read_text().splitlines()[-lines:])

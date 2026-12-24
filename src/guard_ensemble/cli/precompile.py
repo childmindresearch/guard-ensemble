@@ -13,8 +13,7 @@ uploaded:
     docker run --rm --gpus all \\
         -v /opt/dlami/nvme/models:/models \\
         -v ~/.aws:/root/.aws:ro -e AWS_PROFILE=pipeline \\
-        --entrypoint python guard-ensemble \\
-        -m guard_ensemble.llm.stage_cache --bucket guard-ensemble-prod-model-cache
+        guard-ensemble precompile --bucket guard-ensemble-prod-model-cache
 
 Re-run after any change that invalidates compiled graphs: a vLLM or torch
 upgrade, a new model, or edits to a model's `llm_kwargs` in the catalog.
@@ -29,19 +28,15 @@ synced from the bucket, so /models does not have to be mounted.
 
 import os
 
-os.environ.setdefault("GUARD_ENSEMBLE_WORKER_LOG", "stderr")
-
 import structlog
 import tyro
 
-from guard_ensemble import logger
-from guard_ensemble.llm import cache, catalog, runner
 from guard_ensemble.llm.catalog import MODEL_KEYS, LoadFormat, Model
 
 log = structlog.stdlib.get_logger()
 
 
-def main(
+def command(
     models: tuple[Model, ...] = MODEL_KEYS,
     *,
     bucket: str | None = os.environ.get("MODEL_CACHE_BUCKET"),
@@ -49,6 +44,12 @@ def main(
     pull: bool = False,
     push: bool = True,
 ) -> None:
+    """Build the vLLM compile cache and push it to the model cache bucket."""
+    os.environ.setdefault("GUARD_ENSEMBLE_WORKER_LOG", "stderr")
+
+    from guard_ensemble import logger
+    from guard_ensemble.llm import cache, catalog, runner
+
     logger.configure_logging()
     if bucket is not None:
         os.environ["MODEL_CACHE_BUCKET"] = bucket
@@ -75,4 +76,4 @@ def main(
 
 
 if __name__ == "__main__":
-    tyro.cli(main)
+    tyro.cli(command)

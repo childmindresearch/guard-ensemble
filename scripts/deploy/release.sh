@@ -10,7 +10,7 @@ TAG=$(git rev-parse --short HEAD)
 
 aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR"
 
-# docker build -t "$REPO:$TAG" .
+docker build -t "guard-ensemble" .
 docker tag "guard-ensemble:latest" "$ECR/$REPO:$TAG"
 
 docker push "$ECR/$REPO:$TAG"

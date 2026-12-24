@@ -10,8 +10,7 @@ checkpoints at /models/<model>:
     docker run --rm --gpus all \\
         -v /opt/dlami/nvme/models:/models \\
         -v ~/.aws:/root/.aws:ro -e AWS_PROFILE=pipeline \\
-        --entrypoint python guard-ensemble \\
-        -m guard_ensemble.llm.tensorize --bucket guard-ensemble-prod-model-cache
+        guard-ensemble tensorize --bucket guard-ensemble-prod-model-cache
 
 Modes:
 
@@ -88,7 +87,7 @@ def _serialize_vllm(model: Model, src: Path, out: Path) -> None:
     )
 
 
-def main(
+def command(
     models: tuple[Model, ...] = MODEL_KEYS,
     *,
     mode: Mode = "hf",
@@ -96,6 +95,7 @@ def main(
     bucket: str | None = os.environ.get("MODEL_CACHE_BUCKET"),
     keep_local: bool = False,
 ) -> None:
+    """Serialize model weights with Tensorizer and upload them to S3."""
     for model in models:
         src = models_dir / model
         out = src / "model.tensors"
@@ -115,4 +115,4 @@ def main(
 
 
 if __name__ == "__main__":
-    tyro.cli(main)
+    tyro.cli(command)

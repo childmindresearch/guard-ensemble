@@ -6,15 +6,14 @@
 # Extra arguments are passed to the module. To verify a staged cache from a
 # fresh container, as the pipeline would see it:
 #
-#   scripts/devbox/stage-cache.sh --pull --no-push
+#   scripts/deploy/precompile.sh --pull --no-push
 #
 # Every model should then log "Directly load AOT compilation from path ..."
 # instead of "Compiling a graph ...".
 
 docker run --rm --gpus all \
   -e GUARD_ENSEMBLE_LOAD_FORMAT=tensorizer \
-  --entrypoint python guard-ensemble \
-  -m guard_ensemble.llm.stage_cache \
+  guard-ensemble precompile \
   --bucket guard-ensemble-prod-model-cache \
   --load-format tensorizer \
   "$@"
