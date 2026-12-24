@@ -162,7 +162,7 @@ const RunsSchema = z.array(RunSchema);
 export type Runs = z.infer<typeof RunsSchema>;
 
 function schemaFor(pathname: string): z.ZodType | undefined {
-  if (pathname === "/risk") return AssessmentsSchema;
+  if (pathname === "/risk" || pathname.startsWith("/risk/")) return AssessmentsSchema;
   if (pathname.startsWith("/assessments/")) return AssessmentsSchema;
   if (pathname === "/runs") return RunsSchema;
   return undefined;

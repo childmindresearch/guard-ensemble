@@ -100,6 +100,7 @@ def get_last_modified_marker(
 
 
 type SourceKey = tuple[S.SourceName, str]
+type SourceIndex = dict[SourceKey, S.Source]
 
 
 def sources_by_status(

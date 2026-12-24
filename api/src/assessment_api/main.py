@@ -16,7 +16,28 @@ app = FastAPI()
 
 
 @app.get("/risk")
-def fetch_risk(since: datetime | None = None) -> list[S.AnyAssessment]:
+def fetch_risk(since: datetime | None = None) -> list[S.Assessment]:
+    start = time.monotonic()
+    data = db_queries.risk_assessments(table, since=since)
+    print(f"query took {time.monotonic() - start}s")
+    return [r for r in data if r.source_name == "mirror"]
+
+
+@app.get("/risk/mirror")
+def fetch_mirror_risk(since: datetime | None = None) -> list[S.Assessment]:
+    return fetch_risk(since)
+
+
+@app.get("/risk/chats")
+def fetch_chats_risk(since: datetime | None = None) -> list[S.PromptAssessment]:
+    start = time.monotonic()
+    data = db_queries.risk_assessments(table, since=since)
+    print(f"query took {time.monotonic() - start}s")
+    return [r for r in data if r.source_name == "bucket-drop"]
+
+
+@app.get("/risk/all")
+def fetch_all_risk(since: datetime | None = None) -> list[S.AnyAssessment]:
     start = time.monotonic()
     data = db_queries.risk_assessments(table, since=since)
     print(f"query took {time.monotonic() - start}s")

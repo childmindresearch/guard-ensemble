@@ -31,7 +31,7 @@ def scan(since: datetime.datetime | None = None) -> list[ChatLogMetadata]:
 ## Resolve
 
 
-def _process_entry(
+def _process_prompts(
     meta: ChatLogMetadata, prompts: list[UserPrompt] | None
 ) -> FetchResult:
     if prompts is None:
@@ -57,7 +57,7 @@ def _fetch_ref(
 ) -> FetchResult:
     meta = ref.props
     prompts = backend.fetch_user_prompts(s3_client, meta, bucket=bucket)
-    return _process_entry(meta, prompts)
+    return _process_prompts(meta, prompts)
 
 
 def resolve_refs(
@@ -80,6 +80,23 @@ def resolve_refs(
     )
 
     return out
+
+
+## Projections
+
+
+def prompt_keys(ref: ChatLogRef) -> list[tuple[RowId, S.AssessmentKey]]:
+    if not isinstance(ref.state, Resolved) or ref.state.participant_code is None:
+        return []
+    pk = S.assessment_pk(ref.state.participant_code)
+    key = ref.props.key
+    return [
+        (
+            RowId(key, p.loc),
+            (pk, S.prompt_assessment_sk(p.timestamp, p.service, p.text_sha256)),
+        )
+        for p in ref.state.content
+    ]
 
 
 ## Assessment
