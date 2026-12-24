@@ -13,20 +13,21 @@ Below is a short overview of the production services running today.
 The pipeline is facilitated by AWS Batch, which provides compute on demand via
 job queues. Every six hours, an EventBridge Scheduler submits a new job, and
 Batch provisions a fresh `g6e.xlarge` EC2 instance (equipped with a 48GB Nvidia
-L40S GPU). The instance is configured to:
+L40S GPU). The submitted job references a *definition* instructing instances to:
 
-1. Pull a Docker image from ECR comprising the risk detection project and its
-   dependencies
-1. Execute the `guard_ensemble` program inside a container using that image
-1. Shut down once the command exits
+1. **Pull** a versioned Docker image from ECR comprising the risk detection
+   project and its dependencies
+1. **Launch** a Docker container that executes the image's `guard_ensemble` program
+1. **Terminate** when the container exits
 
-Inside the container, the `guard_ensemble` program:
+During execution, the `guard_ensemble` program does the following:
 
-1. **Lists** the objects inside the Mirror research data S3 bucket
-1. **Reads** a timestamp from DynamoDB marking the most recent object the last
-   pipeline run processed
-1. **Diffs** the object list and only fetches objects created or updated since
-   the last run, plus any entries previous runs failed to process.
+1. **Scans** S3 data buckets (Mirror journal entries, raw chat logs) for
+   compatible objects
+1. **Derives** per-bucket checkpoints via timestamp markers stored in DynamoDB
+1. **Plans** a list of journal entries and chat log prompts for processing: only
+   objects created or modified since the last checkpoint, along with any records
+   previous runs failed to process.
 1. **Runs** five open-weight models sequentially on a single GPU through vLLM
    (four guard models, one domain model):
     - The weights are streamed from S3 directly to the GPU via Tensorizer in
@@ -34,9 +35,7 @@ Inside the container, the `guard_ensemble` program:
     - The weights are quantized to FP8, which halves the model's memory footprint
     - vLLM runs batch inference and maximizes the memory and processing capacity
         of the GPU
-1. **Joins** the per-model outputs into a Polars DataFrame, derives an
-   immutable record per row, and writes `Source`, `Assessment`, and `Run`
-   records to a single DynamoDB table.
+1. **Records** object data, model outputs, and run stats to DynamoDB.
 
 ### 1.2 API
 
@@ -58,11 +57,12 @@ The pipeline relies on several features to function properly:
 
 | Requirement | Note |
 | --- | --- |
-| GPU with native FP8 | Model weights are quantized to FP8. Without hardware support, quantization is emulated, resulting in significantly slower processing |
+| GPU containing FP8-compatible tensor cores | Model weights are quantized to FP8. Without hardware support, quantization is emulated, resulting in significantly slower processing |
 | Full control of the CUDA, PyTorch, and vLLM versions | The project is tested with `vllm>=0.34`, Python 3.14, CUDA 13, Tensorizer streaming, and versioned compile caches. Variations in the program's runtime can quickly cause issues |
 | Strict process isolation between models | Switching models in-process is unreliable. Support for process creation and management is mandatory |
-| Scale-to-zero compute and storage | The system spends more than 90% of the day sitting idle |
-| Low-latency key-value reads | The pipeline caches Mirror entry tags in DynamoDB |
+| Scale-to-zero compute | The system spends more than 90% of the day sitting idle |
+| Document/record storage | The pipeline persists risk assessment entities for downstream consumption |
+| Low-latency key-value storage | An in-memory cache prevents processing duplicate entries |
 
 ## 3. Platform Comparison
 
@@ -212,10 +212,10 @@ The pipeline requires a database to:
 
 A single DynamoDB table holds every record the pipeline produces:
 
-- `Source` records mark which Mirror objects have been processed
+- `Source` records mark which S3 objects have been processed
 - `Assessment` records store the model output
 - `Run` records contain runtime metadata
-- A `last-modified` marker keeps track of new entries
+- `LastModified` markers keep track of new or modified S3 objects
 
 The table is configured with secondary indexes to ensure performant queries.
 
