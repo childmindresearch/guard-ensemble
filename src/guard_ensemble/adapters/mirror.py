@@ -86,6 +86,10 @@ def resolve_refs(
 ## Source
 
 
+# TODO: Dedicated Mirror source fields are deprecated. This function only
+#       remains for backwards compatibility.
+#       ~
+#       Remove when data model is stable!
 def source_tags(meta: MirrorMetadata) -> Mapping[str, Any]:
     return {"mirror_entry_id": meta.entry_id, "mirror_user_id": meta.user_id}
 

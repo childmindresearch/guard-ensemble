@@ -77,6 +77,8 @@ module "batch" {
   main_table_name               = module.storage.main_table_name
   mirror_data_bucket_name       = var.mirror_data_bucket_name
   mirror_data_access_secret_arn = module.auth.mirror_data_access_secret_arn
+  bucket_drop_data_bucket_name  = var.bucket_drop_data_bucket_name
+  bucket_drop_data_key_prefix   = "raw/studies/study-msm-1a-2/"
 }
 
 module "scheduler" {

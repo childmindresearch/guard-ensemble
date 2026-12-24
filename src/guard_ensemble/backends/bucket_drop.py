@@ -256,7 +256,7 @@ def scan(since: datetime | None = None) -> list[ChatLogMetadata]:
     return parse_listing([
         obj
         for page in paginator.paginate(
-            Bucket=env.BUCKET_DROP_DATA_BUCKET, Prefix="raw/studies/"
+            Bucket=env.BUCKET_DROP_DATA_BUCKET, Prefix=env.BUCKET_DROP_DATA_KEY_PREFIX
         )
         for obj in page.get("Contents", [])
         if since is None or obj["LastModified"] >= since - timedelta(minutes=10)

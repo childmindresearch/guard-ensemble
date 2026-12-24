@@ -42,3 +42,12 @@ variable "mirror_research_id" {
   type    = string
   default = "5"
 }
+
+variable "bucket_drop_data_bucket_name" {
+  type = string
+}
+
+variable "bucket_drop_data_key_prefix" {
+  type    = string
+  default = ""
+}

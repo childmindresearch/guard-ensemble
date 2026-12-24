@@ -100,6 +100,7 @@ export type Assessment = z.infer<typeof AssessmentSchema>;
 const PromptAssessmentSchema = AssessmentBaseSchema.extend({
   source_name: z.literal("bucket-drop"),
 
+  prompt_study_id: z.string(),
   prompt_submission_id: z.string(),
   prompt_service: z.string(),
   prompt_timestamp: z.iso.datetime(),

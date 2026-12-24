@@ -137,6 +137,8 @@ resource "aws_batch_job_definition" "guard_ensemble" {
         MIRROR_DATA_BUCKET            = var.mirror_data_bucket_name
         MIRROR_DATA_ACCESS_SECRET_ARN = var.mirror_data_access_secret_arn
         MIRROR_RESEARCH_ID            = var.mirror_research_id
+        BUCKET_DROP_DATA_BUCKET       = var.bucket_drop_data_bucket_name
+        BUCKET_DROP_DATA_KEY_PREFIX   = var.bucket_drop_data_key_prefix
       } : { name = name, value = value }
     ]
     resourceRequirements = [

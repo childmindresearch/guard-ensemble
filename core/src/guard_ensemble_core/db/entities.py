@@ -65,13 +65,18 @@ class Source(BaseModel):
     etag: str
     last_modified: datetime
     source: SourceName = "mirror"
-    mirror_entry_id: int | None = Field(alias="_mirror_entry_id", default=None)
-    mirror_user_id: int | None = Field(alias="_mirror_user_id", default=None)
     status: SourceStatus
     attempts: int = 1
     run_id: str
     processed_at: datetime
     deleted_at: datetime | None = None
+
+    mirror_entry_id: int | None = Field(
+        alias="_mirror_entry_id", default=None, deprecated=True
+    )
+    mirror_user_id: int | None = Field(
+        alias="_mirror_user_id", default=None, deprecated=True
+    )
 
     @property
     def unresolved(self) -> bool:
