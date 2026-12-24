@@ -161,11 +161,11 @@ const RunsSchema = z.array(RunSchema);
 
 export type Runs = z.infer<typeof RunsSchema>;
 
-function schemaFor(pathname: string): z.ZodType | undefined {
-  if (pathname === "/risk" || pathname.startsWith("/risk/")) return AssessmentsSchema;
-  if (pathname.startsWith("/assessments/")) return AssessmentsSchema;
+function schemaFor(pathname: string): z.ZodType | null {
+  if (pathname === "/risk" || pathname.startsWith("/risk/") || pathname.startsWith("/assessments/"))
+    return AssessmentsSchema;
   if (pathname === "/runs") return RunsSchema;
-  return undefined;
+  return null;
 }
 
 const body = await apiGet();
