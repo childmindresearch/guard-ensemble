@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Streams weights through tensorizer, so run tensorize-models.sh first. This
+# Streams weights through tensorizer, so run scripts/deploy/tensorize.sh first. This
 # doubles as a pre-deploy check of the loader path the pipeline uses.
 #
 # Extra arguments are passed to the module. To verify a staged cache from a

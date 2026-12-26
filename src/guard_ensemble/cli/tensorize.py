@@ -4,13 +4,15 @@ Produces one `model.tensors` file per model and uploads it to the model cache
 bucket at the location `catalog.tensorizer_uri` expects. The pipeline then
 loads it when GUARD_ENSEMBLE_LOAD_FORMAT=tensorizer (see `catalog.loader_kwargs`).
 
-Run on the devbox inside the guard-ensemble image, with the HuggingFace
-checkpoints at /models/<model>:
+Can run on any CPU-only EC2 instance (no GPU or NVMe required) in the default
+`hf` mode by pulling one model at a time from S3 into a temporary directory:
 
-    docker run --rm --gpus all \\
-        -v /opt/dlami/nvme/models:/models \\
-        -v ~/.aws:/root/.aws:ro -e AWS_PROFILE=pipeline \\
+    docker run --rm \\
         guard-ensemble tensorize --bucket guard-ensemble-prod-model-cache
+
+Or pass `--source-bucket` when the HuggingFace checkpoints live in a different
+bucket than the upload target, or `--models-dir` (or a `/models` mount) to read
+from local checkpoints already on disk.
 
 Modes:
 
@@ -28,15 +30,25 @@ Re-running overwrites the object in S3; vLLM detects the format automatically.
 import json
 import os
 import subprocess
+import tempfile
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
 import tyro
 
-from guard_ensemble.llm.catalog import MODEL_KEYS, Model, model_config, tensorizer_uri
+from guard_ensemble.llm.catalog import (
+    MODEL_KEYS,
+    Model,
+    model_config,
+    model_uri,
+    tensorizer_uri,
+)
 
 Mode = Literal["hf", "vllm"]
+
+DEFAULT_MODELS_DIR = Path("/models")
 
 # Under `docker run` without -t, stdout is a pipe and Python block-buffers it,
 # so unflushed progress would only appear once the whole run finishes
@@ -91,27 +103,57 @@ def command(
     models: tuple[Model, ...] = MODEL_KEYS,
     *,
     mode: Mode = "hf",
-    models_dir: Path = Path("/models"),
+    models_dir: Path | None = None,
+    source_bucket: str | None = None,
     bucket: str | None = os.environ.get("MODEL_CACHE_BUCKET"),
     keep_local: bool = False,
 ) -> None:
     """Serialize model weights with Tensorizer and upload them to S3."""
-    for model in models:
-        src = models_dir / model
-        out = src / "model.tensors"
-        echo(f"{model}: serializing ({mode}) -> {out}")
-        if mode == "hf":
-            _serialize_hf(src, out)
+    if not models:
+        return
+    if bucket is None and models_dir is None:
+        raise ValueError(
+            "Specify --bucket or --models-dir (or set MODEL_CACHE_BUCKET)."
+        )
+
+    if source_bucket is None and models_dir is None:
+        if (DEFAULT_MODELS_DIR / models[0]).exists():
+            models_dir = DEFAULT_MODELS_DIR
+        elif bucket is not None:
+            source_bucket = bucket
         else:
-            _serialize_vllm(model, src, out)
-        echo(f"{model}: {out.stat().st_size / 2**30:.2f} GiB")
-        if bucket is None:
-            continue
-        uri = tensorizer_uri(bucket, model)
-        echo(f"{model}: uploading -> {uri}")
-        subprocess.run(["s5cmd", "cp", str(out), uri], check=True)
-        if not keep_local:
-            out.unlink()
+            raise ValueError("Specify --models-dir or --source-bucket.")
+
+    for model in models:
+        ctx = (
+            tempfile.TemporaryDirectory(prefix=f"tensorize-{model}-")
+            if models_dir is None
+            else nullcontext(models_dir / model)
+        )
+        with ctx as raw_src:
+            src = Path(raw_src)
+            if source_bucket is not None:
+                src.mkdir(parents=True, exist_ok=True)
+                src_uri = f"{model_uri(source_bucket, model)}*"
+                echo(f"{model}: syncing {src_uri} -> {src}")
+                subprocess.run(["s5cmd", "sync", src_uri, f"{src}/"], check=True)
+
+            out = src / "model.tensors"
+            echo(f"{model}: serializing ({mode}) -> {out}")
+            if mode == "hf":
+                _serialize_hf(src, out)
+            else:
+                _serialize_vllm(model, src, out)
+            echo(f"{model}: {out.stat().st_size / 2**30:.2f} GiB")
+
+            if bucket is None:
+                continue
+
+            uri = tensorizer_uri(bucket, model)
+            echo(f"{model}: uploading -> {uri}")
+            subprocess.run(["s5cmd", "cp", str(out), uri], check=True)
+            if models_dir is not None and not keep_local:
+                out.unlink()
 
 
 if __name__ == "__main__":

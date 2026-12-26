@@ -16,6 +16,7 @@ dependencies = [
   "pydantic>=2.14.3",
   "tyro>=1.0.17",
   "structlog>=26.1.0",
+  "huggingface-hub>=2.6.0",
 ]
 
 [project.scripts]

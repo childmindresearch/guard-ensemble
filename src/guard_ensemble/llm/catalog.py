@@ -18,7 +18,10 @@ MODEL_KEYS: tuple[Model, ...] = (*GUARD_KEYS, *get_args(Domain))
 
 LoadFormat = Literal["safetensors", "tensorizer"]
 
+MODELS_PREFIX = "models"
 TENSORIZED_PREFIX = "tensorized"
+
+HF_ALLOW_PATTERNS = ["*.json", "*.safetensors", "*.jinja"]
 
 
 def load_format() -> LoadFormat:
@@ -26,6 +29,10 @@ def load_format() -> LoadFormat:
     if fmt not in get_args(LoadFormat):
         raise ValueError(f"GUARD_ENSEMBLE_LOAD_FORMAT: unsupported value {fmt!r}")
     return cast(LoadFormat, fmt)
+
+
+def model_uri(bucket: str, model: Model) -> str:
+    return f"s3://{bucket}/{MODELS_PREFIX}/{model}/"
 
 
 def tensorizer_uri(bucket: str, model: Model) -> str:
