@@ -2,6 +2,11 @@
 
 set -euo pipefail
 
+if ! output=$(git status --porcelain) || [ -n "$output" ]; then
+  echo "[ERROR]: Git found uncommitted changes; unable to deploy"
+  exit 1
+fi
+
 AWS_REGION=us-east-1
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"

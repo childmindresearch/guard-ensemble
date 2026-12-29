@@ -1,10 +1,6 @@
 _prod-image:
     @terraform -chdir=terraform/environments/prod output -raw image_tag
 
-[arg("image-tag", long="image-tag")]
-pipeline image-tag="$(just deploy _prod-image)":
-    @terraform -chdir=terraform/environments/prod apply -var="image_tag={{ image-tag }}"
-
 build-api *flags:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -28,9 +24,7 @@ build-api *flags:
 
     echo "Compiled Lambda package to api/build/lambda.zip" >&3
 
-prod-api apply="": build-api
-    terraform -chdir=terraform/environments/prod {{ if apply != "--apply" { "plan" } else { "apply" } }} \
-              -target=module.api -var="image_tag=$(just -f {{ source_file() }} _prod-image)}"
-
-dev-api apply="": build-api
-    terraform -chdir=terraform/environments/dev {{ if apply != "--apply" { "plan" } else { "apply" } }}
+[arg("image-tag", long="image-tag")]
+prod apply="" image-tag="$(just deploy _prod-image)": build-api
+    @terraform -chdir=terraform/environments/prod {{ if apply != "--apply" { "plan" } else { "apply" } }} \
+               -var="image_tag={{ image-tag }}"

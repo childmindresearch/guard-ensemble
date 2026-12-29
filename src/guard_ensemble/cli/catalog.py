@@ -11,7 +11,7 @@ Gated repositories (such as `meta-llama/Llama-Guard-3-8B` and
 
     docker run --rm \\
         -e HF_TOKEN \\
-        guard-ensemble download --bucket guard-ensemble-prod-model-cache
+        guard-ensemble catalog --bucket guard-ensemble-prod-model-cache
 """
 
 import os
