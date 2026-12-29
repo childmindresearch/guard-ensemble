@@ -1,34 +1,32 @@
 # Guard Ensemble
 
-Risk detection pipeline utilizing an array of guard and domain models,
-accompanied by a thin API for querying its output.
+Risk detection service providing:
+
+- An assessment pipeline driven by an array of guard and domain scoring models
+- An HTTP API serving the pipeline's output
 
 > [!NOTE]
 >
 > This project is adapted from an initial implementation which can be explored
 > in the [prototype](./prototype) directory.
 
-## Pipeline (`src/guard_ensemble`)
+## Pipeline
 
-Each pipeline run: lists objects from its S3 sources, diffs them against cached
-state in DynamoDB, fetches and deduplicates new text, and scores item across
-five open-weight models on a single GPU; finally, it persists structured
-assessments, source statuses, and run counts.
+The pipeline performs risk detection over a sequence of extracted text entries.
+
+During each run, it scans external sources for valid data objects, diffs them
+against cached state, fetches and de-duplicates new text, and scores items
+across five open-weight models on a single GPU, ultimately persisting the
+results as structured data.
 
 ### Backends & Adapters
 
-Each data source is split into a backend (`backends/`) and an adapter
-(`adapters/`):
+Each external data source implements a backend and an adapter:
 
-- **Backends** (`mirror.py`, `bucket_drop.py`) own S3 access, key parsing,
-  schema validation, and extraction into ephemeral models (`MirrorEntry`,
-  `UserPrompt`). Raw entry and prompt text stays in the backend and never
-  enters the database schema.
-- **Adapters** (`mirror.py`, `bucket_drop.py`) bridge each backend to the
-  shared lifecycle. They resolve pending objects into text rows, project
-  candidate assessment keys for pre-dispatch deduplication, apply
-  source-specific logic (such as Mirror flag escalation), and build stored
-  `Assessment` and `PromptAssessment` items from shared verdict payloads.
+- **Backends** own data access, metadata parsing, schema validation, and content
+  extraction into discrete data models.
+- **Adapters** reconcile each backend's data models with generic lifecycle state
+  objects as well as database entities.
 
 ### Lifecycle
 

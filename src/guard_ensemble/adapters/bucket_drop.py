@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 import structlog
 from guard_ensemble_core.db import entities as S
 
-from guard_ensemble import env
 from guard_ensemble.backends import bucket_drop as backend
 from guard_ensemble.backends.bucket_drop import ChatLogMetadata, UserPrompt
 from guard_ensemble.lifecycle import records, state
@@ -53,20 +52,17 @@ def _process_prompts(
 def _fetch_ref(
     s3_client: S3Client,
     ref: ChatLogRef,
-    bucket: str = env.BUCKET_DROP_DATA_BUCKET,
 ) -> FetchResult:
     meta = ref.props
-    prompts = backend.fetch_user_prompts(s3_client, meta, bucket=bucket)
+    prompts = backend.fetch_user_prompts(s3_client, meta)
     return _process_prompts(meta, prompts)
 
 
-def resolve_refs(
-    refs: list[ChatLogRef], bucket: str = env.BUCKET_DROP_DATA_BUCKET
-) -> list[ChatLogRef]:
+def resolve_refs(refs: list[ChatLogRef]) -> list[ChatLogRef]:
     s3_client = backend.create_s3_client()
     out = state.batch_resolve(
         refs,
-        lambda r: _fetch_ref(s3_client, r, bucket),
+        lambda r: _fetch_ref(s3_client, r),
         max_workers=backend.FETCH_WORKERS,
     )
 

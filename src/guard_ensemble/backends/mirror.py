@@ -2,20 +2,45 @@
 import json
 import re
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Literal, Optional, Self
 
 import boto3
 import structlog
 from botocore.config import Config
-from pydantic import BaseModel, ConfigDict, ValidationError
-
-from guard_ensemble import env
+from guard_ensemble_core import runtime
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = structlog.stdlib.get_logger()
 
 if TYPE_CHECKING:
     from types_boto3_s3 import S3Client
     from types_boto3_s3.type_defs import ObjectTypeDef
+
+
+class Env(BaseSettings):
+    model_config = SettingsConfigDict(case_sensitive=True, env_prefix="MIRROR_")
+
+    DATA_BUCKET: str
+    RESEARCH_ID: int
+
+    DATA_PROFILE: Optional[str] = None
+    DATA_ACCESS_SECRET_ARN: Optional[str] = None
+
+    @model_validator(mode="after")
+    def check_auth(self) -> Self:
+        if not (self.DATA_PROFILE or self.DATA_ACCESS_SECRET_ARN):
+            raise runtime.ConfigError(
+                "Missing required environment variable: expected one of "
+                "'MIRROR_DATA_PROFILE' or 'MIRROR_DATA_ACCESS_SECRET_ARN'"
+            )
+        return self
+
+
+@lru_cache(maxsize=1)
+def with_env() -> Env:
+    return Env()
 
 
 FETCH_WORKERS = 32
@@ -138,16 +163,15 @@ def flags(entry: MirrorEntry) -> dict[str, bool]:
 
 
 def get_ro_access_secret():
-    if not env.MIRROR_DATA_ACCESS_SECRET_ARN:
+    secret_arn = with_env().DATA_ACCESS_SECRET_ARN
+    if not secret_arn:
         raise RuntimeError(
             "Failed to access Mirror data: MIRROR_DATA_ACCESS_SECRET_ARN "
             "environment variable is unset"
         )
 
     secrets_client = boto3.client("secretsmanager")
-    secret_resp = secrets_client.get_secret_value(
-        SecretId=env.MIRROR_DATA_ACCESS_SECRET_ARN
-    )
+    secret_resp = secrets_client.get_secret_value(SecretId=secret_arn)
     creds = json.loads(secret_resp["SecretString"])
     access_key_id = creds["msm-mirror-data-access-key"]
     secret_access_key = creds["msm-mirror-data-secret-access-key"]
@@ -155,8 +179,9 @@ def get_ro_access_secret():
 
 
 def create_s3_client() -> S3Client:
-    if env.MIRROR_DATA_PROFILE:
-        return boto3.Session(profile_name=env.MIRROR_DATA_PROFILE).client("s3")
+    profile = with_env().DATA_PROFILE
+    if profile:
+        return boto3.Session(profile_name=profile).client("s3")
 
     access_key_id, secret_access_key = get_ro_access_secret()
     return boto3.client(
@@ -198,19 +223,19 @@ def parse_listing(objs: list[ObjectTypeDef]) -> list[MirrorMetadata]:
 
 
 def scan(since: datetime | None = None) -> list[MirrorMetadata]:
+    bucket = with_env().DATA_BUCKET
     s3 = create_s3_client()
     paginator = s3.get_paginator("list_objects_v2")
     return parse_listing([
         obj
-        for page in paginator.paginate(Bucket=env.MIRROR_DATA_BUCKET)
+        for page in paginator.paginate(Bucket=bucket)
         for obj in page.get("Contents", [])
         if since is None or obj["LastModified"] >= since - timedelta(minutes=10)
     ])
 
 
-def fetch_entry(
-    s3_client: S3Client, meta: MirrorMetadata, *, bucket: str = env.MIRROR_DATA_BUCKET
-) -> MirrorEntry | None:
+def fetch_entry(s3_client: S3Client, meta: MirrorMetadata) -> MirrorEntry | None:
+    bucket = with_env().DATA_BUCKET
     resp = s3_client.get_object(Bucket=bucket, Key=meta.key)
     data = json.loads(resp["Body"].read().decode("utf-8"))
     try:

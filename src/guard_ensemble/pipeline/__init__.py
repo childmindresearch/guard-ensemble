@@ -158,7 +158,7 @@ def persist(
     all_refs: list[Ref[Any, Any]] = [*mirror_refs, *bucket_drop_refs]
 
     assessments: list[S.AnyAssessment] = [
-        *mirror.assessments(mirror_refs, ctx, env.MIRROR_RESEARCH_ID),
+        *mirror.assessments(mirror_refs, ctx),
         *bucket_drop.assessments(bucket_drop_refs, ctx),
     ]
     sources = [
@@ -186,7 +186,10 @@ def persist(
 ## Run
 
 
-def run(*, rebuild: bool = False) -> S.Run:
+type RunTargets = tuple[S.SourceName, *tuple[S.SourceName, ...]]
+
+
+def run(*, rebuild: bool = False, targets: RunTargets = ("mirror",)) -> S.Run:
     ctx = records.create_run_ctx()
 
     logger.info("RUN_STARTED", message="Run started", run_id=ctx.run_id)
@@ -194,18 +197,20 @@ def run(*, rebuild: bool = False) -> S.Run:
     table = db_client.get_table(env.TABLE_NAME)
     unresolved = unresolved_sources(table)
 
-    mirror_refs = plan_mirror(table, unresolved, rebuild)
-    bucket_drop_refs = plan_bucket_drop(table, unresolved, rebuild)
-
-    all_listed: list[Ref[Any, Any]] = [*mirror_refs, *bucket_drop_refs]
-    if not any(r.pending for r in all_listed):
-        return complete_run(table, ctx, records.run_counts(all_listed, []))
+    mirror_refs = plan_mirror(table, unresolved, rebuild) if "mirror" in targets else []
+    bucket_drop_refs = (
+        plan_bucket_drop(table, unresolved, rebuild) if "bucket-drop" in targets else []
+    )
 
     mirror_pending = any(r.pending for r in mirror_refs)
     bucket_drop_pending = any(r.pending for r in bucket_drop_refs)
 
+    if not (mirror_pending or bucket_drop_pending):
+        counts = records.run_counts([*mirror_refs, *bucket_drop_refs], [])
+        return complete_run(table, ctx, counts)
+
     if mirror_pending:
-        mirror_refs = mirror.resolve_refs(mirror_refs, env.MIRROR_RESEARCH_ID)
+        mirror_refs = mirror.resolve_refs(mirror_refs)
 
     if bucket_drop_pending:
         bucket_drop_refs = bucket_drop.resolve_refs(bucket_drop_refs)

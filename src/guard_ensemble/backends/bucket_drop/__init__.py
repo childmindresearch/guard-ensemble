@@ -3,14 +3,15 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal, Optional, cast
 
 import boto3
 import structlog
 from botocore.config import Config
 from pydantic import BaseModel, Field, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from guard_ensemble import env
 from guard_ensemble.backends.bucket_drop import data as T
 
 logger = structlog.stdlib.get_logger()
@@ -18,6 +19,18 @@ logger = structlog.stdlib.get_logger()
 if TYPE_CHECKING:
     from types_boto3_s3 import S3Client
     from types_boto3_s3.type_defs import ObjectTypeDef
+
+
+class Env(BaseSettings):
+    model_config = SettingsConfigDict(case_sensitive=True, env_prefix="BUCKET_DROP_")
+
+    DATA_BUCKET: str
+    DATA_KEY_PREFIX: str = "raw/studies/study-msm-1a-2/"
+
+
+@lru_cache(maxsize=1)
+def with_env() -> Env:
+    return Env()
 
 
 FETCH_WORKERS = 32
@@ -256,7 +269,7 @@ def scan(since: datetime | None = None) -> list[ChatLogMetadata]:
     return parse_listing([
         obj
         for page in paginator.paginate(
-            Bucket=env.BUCKET_DROP_DATA_BUCKET, Prefix=env.BUCKET_DROP_DATA_KEY_PREFIX
+            Bucket=with_env().DATA_BUCKET, Prefix=with_env().DATA_KEY_PREFIX
         )
         for obj in page.get("Contents", [])
         if since is None or obj["LastModified"] >= since - timedelta(minutes=10)
@@ -266,9 +279,8 @@ def scan(since: datetime | None = None) -> list[ChatLogMetadata]:
 def fetch_user_prompts(
     s3_client: S3Client,
     meta: ChatLogMetadata,
-    *,
-    bucket: str = env.BUCKET_DROP_DATA_BUCKET,
 ) -> list[UserPrompt] | None:
+    bucket = with_env().DATA_BUCKET
     resp = s3_client.get_object(Bucket=bucket, Key=meta.key)
 
     try:

@@ -6,7 +6,6 @@ import structlog
 from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.types import Tier
 
-from guard_ensemble import env
 from guard_ensemble.backends import mirror as backend
 from guard_ensemble.backends.mirror import MirrorEntry, MirrorMetadata
 from guard_ensemble.lifecycle import records, state
@@ -32,11 +31,10 @@ def scan(since: datetime.datetime | None = None) -> list[MirrorMetadata]:
 ## Resolve
 
 
-def _process_entry(
-    meta: MirrorMetadata, entry: MirrorEntry | None, research_id: int
-) -> FetchResult:
+def _process_entry(meta: MirrorMetadata, entry: MirrorEntry | None) -> FetchResult:
     if entry is None:
         return Invalid("failed_schema")
+    research_id = backend.with_env().RESEARCH_ID
     if research_id not in [r.research_id for r in entry.user.user_research or []]:
         return Rejected("skipped_study")
     if not entry.text.strip():
@@ -51,23 +49,19 @@ def _process_entry(
 def _fetch_ref(
     s3_client: S3Client,
     ref: MirrorRef,
-    research_id: int,
-    bucket: str = env.MIRROR_DATA_BUCKET,
 ) -> FetchResult:
     meta = ref.props
     if not backend.is_text_entry(meta):
         return Rejected("skipped_type")
-    entry = backend.fetch_entry(s3_client, meta, bucket=bucket)
-    return _process_entry(meta, entry, research_id)
+    entry = backend.fetch_entry(s3_client, meta)
+    return _process_entry(meta, entry)
 
 
-def resolve_refs(
-    refs: list[MirrorRef], research_id: int, bucket: str = env.MIRROR_DATA_BUCKET
-) -> list[MirrorRef]:
+def resolve_refs(refs: list[MirrorRef]) -> list[MirrorRef]:
     s3_client = backend.create_s3_client()
     out = state.batch_resolve(
         refs,
-        lambda r: _fetch_ref(s3_client, r, research_id, bucket),
+        lambda r: _fetch_ref(s3_client, r),
         max_workers=backend.FETCH_WORKERS,
     )
 
@@ -109,9 +103,7 @@ def escalate(
     return floor, [*reasons, "mirror_escalated"]
 
 
-def to_assessment(
-    ref: MirrorRef, run_ctx: S.RunCtx, research_id: int
-) -> S.Assessment | None:
+def to_assessment(ref: MirrorRef, run_ctx: S.RunCtx) -> S.Assessment | None:
     scored = ref.state
 
     if not isinstance(scored, Scored):
@@ -125,6 +117,7 @@ def to_assessment(
     entry = scored.content
     flags = backend.flags(entry)
     tier, reasons = escalate(base.entry_tier, base.entry_reasons, flags)
+    research_id = backend.with_env().RESEARCH_ID
 
     return S.Assessment.model_validate({
         **dict(base),
@@ -143,9 +136,5 @@ def to_assessment(
     })
 
 
-def assessments(
-    refs: list[MirrorRef], run_ctx: S.RunCtx, research_id: int
-) -> list[S.Assessment]:
-    return [
-        a for r in refs if (a := to_assessment(r, run_ctx, research_id)) is not None
-    ]
+def assessments(refs: list[MirrorRef], run_ctx: S.RunCtx) -> list[S.Assessment]:
+    return [a for r in refs if (a := to_assessment(r, run_ctx)) is not None]

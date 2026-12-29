@@ -70,7 +70,7 @@ def _batch_get_items(
             resp = client.batch_get_item(RequestItems=request)
             yield from resp.get("Responses", {}).get(table.name, [])
 
-            request = resp["UnprocessedKeys"]
+            request = resp.get("UnprocessedKeys") or {}
             if not request:
                 break
             n = len(request[table.name]["Keys"])
