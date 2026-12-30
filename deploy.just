@@ -24,7 +24,8 @@ build-api *flags:
 
     echo "Compiled Lambda package to api/build/lambda.zip" >&3
 
+[arg("apply", long="apply", value="true")]
 [arg("image-tag", long="image-tag")]
-prod apply="" image-tag="$(just deploy _prod-image)": build-api
-    @terraform -chdir=terraform/environments/prod {{ if apply != "--apply" { "plan" } else { "apply" } }} \
+prod apply="false" image-tag="$(just deploy _prod-image)": build-api
+    @terraform -chdir=terraform/environments/prod {{ if apply == "true" { "apply" } else { "plan" } }} \
                -var="image_tag={{ image-tag }}"
