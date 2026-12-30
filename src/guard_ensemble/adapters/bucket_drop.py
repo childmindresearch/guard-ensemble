@@ -8,7 +8,14 @@ from guard_ensemble.backends import bucket_drop as backend
 from guard_ensemble.backends.bucket_drop import ChatLogMetadata, UserPrompt
 from guard_ensemble.lifecycle import records, state
 from guard_ensemble.lifecycle.frame import Row, RowId
-from guard_ensemble.lifecycle.state import Invalid, Ref, Rejected, Resolved, Scored
+from guard_ensemble.lifecycle.state import (
+    Invalid,
+    Oversized,
+    Ref,
+    Rejected,
+    Resolved,
+    Scored,
+)
 
 if TYPE_CHECKING:
     from types_boto3_s3 import S3Client
@@ -81,17 +88,22 @@ def resolve_refs(refs: list[ChatLogRef]) -> list[ChatLogRef]:
 ## Projections
 
 
-def prompt_keys(ref: ChatLogRef) -> list[tuple[RowId, S.AssessmentKey]]:
+def prompt_keys(
+    ref: ChatLogRef,
+) -> list[tuple[RowId, S.AssessmentKey, S.OversizedKey]]:
     if not isinstance(ref.state, Resolved) or ref.state.participant_code is None:
         return []
-    pk = S.assessment_pk(ref.state.participant_code)
+    a_pk = S.assessment_pk(ref.state.participant_code)
+    o_pk = S.oversized_pk(ref.state.participant_code)
     key = ref.props.key
     return [
         (
             RowId(key, p.loc),
-            (pk, S.prompt_assessment_sk(p.timestamp, p.service, p.text_sha256)),
+            (a_pk, sk),
+            (o_pk, sk),
         )
         for p in ref.state.content
+        for sk in (S.shared_prompt_sk(p.timestamp, p.service, p.text_sha256),)
     ]
 
 
@@ -131,3 +143,44 @@ def _into_assessments(
 
 def assessments(refs: list[ChatLogRef], run_ctx: S.RunCtx) -> list[S.PromptAssessment]:
     return [a for r in refs for a in _into_assessments(r, run_ctx)]
+
+
+## Oversized
+
+
+def _into_oversized(
+    ref: ChatLogRef,
+    max_chars: int,
+    run_ctx: S.RunCtx,
+) -> list[S.OversizedPrompt]:
+    st = ref.state
+
+    if not isinstance(st, Oversized | Scored) or not st.oversized_rows:
+        return []
+
+    key = ref.props.key
+    by_id = {row.id: row for row in st.oversized_rows}
+
+    return [
+        S.OversizedPrompt.model_validate({
+            **dict(base),
+            "prompt_study_id": p.study_id,
+            "prompt_submission_id": p.submission_id,
+            "prompt_service": p.service,
+            "prompt_timestamp": p.timestamp,
+            "prompt_text_sha256": p.text_sha256,
+            "prompt_key": key,
+            "prompt_loc": p.loc,
+            "prompt_source_etag": ref.props.etag,
+            "prompt_source_last_modified": ref.props.last_modified,
+        })
+        for p in st.content
+        if (row := by_id.get(RowId(key, p.loc))) is not None
+        and (base := records.oversized_base(st, row, max_chars, run_ctx)) is not None
+    ]
+
+
+def oversized_prompts(
+    refs: list[ChatLogRef], max_chars: int, run_ctx: S.RunCtx
+) -> list[S.OversizedPrompt]:
+    return [o for r in refs for o in _into_oversized(r, max_chars, run_ctx)]

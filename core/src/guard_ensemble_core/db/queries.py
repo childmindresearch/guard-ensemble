@@ -190,6 +190,59 @@ def assessments_by_participant_code(
     )
 
 
+# Oversized --------------------------------------------------------------------
+
+
+def oversized_digests_by_keys(
+    table: Table, keys: Iterable[S.OversizedKey]
+) -> dict[S.OversizedKey, S.OversizedDigest]:
+    unique_keys = list(dict.fromkeys(keys))
+    db_keys = ({"pk": pk, "sk": sk} for pk, sk in unique_keys)
+    items = list(
+        _batch_get_items(
+            table,
+            db_keys,
+            projection_expression="pk, sk, max_chars",
+        )
+    )
+    found = list(db_lib.validate_all(S.OversizedDigest, items))
+
+    logger.info(
+        "DB_BATCH_GET_COMPLETED",
+        type="OversizedDigest",
+        num_requested=len(unique_keys),
+        num_found=len(found),
+        num_invalid=len(items) - len(found),
+    )
+    return {(o.pk, o.sk): o for o in found}
+
+
+def oversized_by_participant_code(
+    table: Table, participant_code: str
+) -> list[S.AnyOversized]:
+    cond = Key("pk").eq(S.oversized_pk(participant_code))
+    items = _query_items(table, KeyConditionExpression=cond)
+    return list(
+        db_lib.validate_with(S.ANY_OVERSIZED_ADAPTER, items, type_name="AnyOversized")
+    )
+
+
+def oversized_items(
+    table: Table, *, since: datetime | None = None
+) -> list[S.AnyOversized]:
+    cond = Key("item_kind").eq("oversized")
+    if since:
+        cond = cond & Key("flagged_at").gte(util.iso_utc(since))
+    items = _query_items(
+        table,
+        IndexName="flagged-kind-gsi",
+        KeyConditionExpression=cond,
+    )
+    return list(
+        db_lib.validate_with(S.ANY_OVERSIZED_ADAPTER, items, type_name="AnyOversized")
+    )
+
+
 # Runs -------------------------------------------------------------------------
 
 

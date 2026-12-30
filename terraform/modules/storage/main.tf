@@ -104,6 +104,26 @@ resource "aws_dynamodb_table" "main" {
     }
   }
 
+  attribute {
+    name = "flagged_at"
+    type = "S"
+  }
+
+  global_secondary_index {
+    name            = "flagged-kind-gsi"
+    projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "item_kind"
+      key_type       = "HASH"
+    }
+
+    key_schema {
+      attribute_name = "flagged_at"
+      key_type       = "RANGE"
+    }
+  }
+
   deletion_protection_enabled = true
 
   point_in_time_recovery { enabled = true }

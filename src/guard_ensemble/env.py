@@ -12,6 +12,8 @@ TABLE_NAME = runtime.require_env("GUARD_ENSEMBLE_TABLE")
 
 DEBUG = bool(os.getenv("DEBUG"))
 
+MAX_TEXT_CHARS = int(os.getenv("GUARD_ENSEMBLE_MAX_TEXT_CHARS", "12000"))
+
 ## Versions
 
 

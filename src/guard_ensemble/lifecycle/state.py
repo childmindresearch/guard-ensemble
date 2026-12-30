@@ -1,4 +1,5 @@
-from collections.abc import Callable, Mapping, Set as AbstractSet
+from collections.abc import Callable, Mapping
+from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -69,11 +70,23 @@ class Deduplicated:
 
 @final
 @dataclass(frozen=True)
+class Oversized[C]:
+    """All rows exceeded the model length limit; no dispatch needed."""
+
+    content: C
+    participant_code: str | None
+    oversized_rows: tuple[Row, ...]
+    n_skipped: int = 0
+
+
+@final
+@dataclass(frozen=True)
 class Resolved[C]:
     content: C
     participant_code: str | None
     rows: tuple[Row, ...]
     n_skipped: int = 0
+    oversized_rows: tuple[Row, ...] = ()
 
 
 @final
@@ -83,10 +96,18 @@ class Scored[C]:
     participant_code: str | None
     verdicts: Mapping[RowId, Verdicts]
     n_skipped: int = 0
+    oversized_rows: tuple[Row, ...] = ()
 
 
 type State[C] = (
-    Synced | Unresolved | Rejected | Invalid | Deduplicated | Resolved[C] | Scored[C]
+    Synced
+    | Unresolved
+    | Rejected
+    | Invalid
+    | Deduplicated
+    | Oversized[C]
+    | Resolved[C]
+    | Scored[C]
 )
 
 
@@ -160,11 +181,61 @@ def skip_rows[P: Props, C](
         kept = tuple(row for row in r.state.rows if row.id not in skip_ids)
         skipped = r.state.n_skipped + (len(r.state.rows) - len(kept))
         if not kept:
-            out.append(with_state(r, Deduplicated(n_skipped=skipped)))
+            # NOTE: This branch only runs if `skip_rows` is called *after*
+            #       `omit_oversized` in the state processing chain. The current
+            #       pipeline always calls it beforehand, leaving this as a
+            #       safeguard.
+            if r.state.oversized_rows:
+                out.append(
+                    with_state(
+                        r,
+                        Oversized(
+                            content=r.state.content,
+                            participant_code=r.state.participant_code,
+                            oversized_rows=r.state.oversized_rows,
+                            n_skipped=skipped,
+                        ),
+                    )
+                )
+            else:
+                out.append(with_state(r, Deduplicated(n_skipped=skipped)))
         elif skipped != r.state.n_skipped:
             out.append(with_state(r, replace(r.state, rows=kept, n_skipped=skipped)))
         else:
             out.append(r)
+    return out
+
+
+def omit_oversized[P: Props, C](
+    refs: list[Ref[P, C]], max_chars: int
+) -> list[Ref[P, C]]:
+    out: list[Ref[P, C]] = []
+    for r in refs:
+        if not isinstance(r.state, Resolved):
+            out.append(r)
+            continue
+        kept = tuple(row for row in r.state.rows if len(row.text) <= max_chars)
+        found = tuple(row for row in r.state.rows if len(row.text) > max_chars)
+        if not found:
+            out.append(r)
+            continue
+        oversized = (*r.state.oversized_rows, *found)
+        if not kept:
+            out.append(
+                with_state(
+                    r,
+                    Oversized(
+                        content=r.state.content,
+                        participant_code=r.state.participant_code,
+                        oversized_rows=oversized,
+                        n_skipped=r.state.n_skipped,
+                    ),
+                )
+            )
+        else:
+            out.append(
+                with_state(r, replace(r.state, rows=kept, oversized_rows=oversized))
+            )
     return out
 
 
@@ -186,6 +257,7 @@ def apply_scored[C](state: State[C], verdicts: Mapping[RowId, Verdicts]) -> Stat
         participant_code=state.participant_code,
         verdicts={i: verdicts[i] for i in ids},
         n_skipped=state.n_skipped,
+        oversized_rows=state.oversized_rows,
     )
 
 

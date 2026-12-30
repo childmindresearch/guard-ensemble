@@ -6,10 +6,11 @@ from guard_ensemble_core.db import entities as S
 from guard_ensemble_core.types import Tier
 
 from guard_ensemble import env
-from guard_ensemble.lifecycle.frame import RowId
+from guard_ensemble.lifecycle.frame import Row, RowId
 from guard_ensemble.lifecycle.state import (
     Deduplicated,
     Invalid,
+    Oversized,
     Props,
     Ref,
     Rejected,
@@ -56,6 +57,10 @@ def source_status(r: Ref[Any, Any]) -> S.SourceStatus | None:
             return "invalid"
         case Deduplicated():
             return "deduplicated"
+        case Oversized(participant_code=None):
+            return "unlinked"
+        case Oversized():
+            return "oversized"
         case Unresolved() | Resolved():
             # Pending but the run never got it through dispatch: retry next run.
             return "failed"
@@ -140,6 +145,27 @@ def assessment_base(
     )
 
 
+def oversized_base(
+    state: Oversized[Any] | Scored[Any],
+    row: Row,
+    max_chars: int,
+    run_ctx: S.RunCtx,
+) -> S.OversizedBase | None:
+    participant_code = state.participant_code
+    if participant_code is None:
+        return None
+
+    return S.OversizedBase(
+        participant_code=participant_code,
+        n_chars=len(row.text),
+        max_chars=max_chars,
+        run_id=run_ctx.run_id,
+        flagged_at=run_ctx.started_at,
+        pipeline_version=run_ctx.pipeline_version,
+        prompts_version=run_ctx.prompts_version,
+    )
+
+
 ## Run
 
 
@@ -159,10 +185,8 @@ def guard_failures(refs: list[Ref[Any, Any]]) -> list[str]:
 
 
 def domain_failed(refs: list[Ref[Any, Any]]) -> bool:
-    scored = _scored(refs)
-    return bool(scored) and all(
-        v.domain is None for s in scored for v in s.verdicts.values()
-    )
+    verdicts = [v for s in _scored(refs) for v in s.verdicts.values()]
+    return bool(verdicts) and all(v.domain is None for v in verdicts)
 
 
 def tier_counts(assessments: Sequence[S.AnyAssessment]) -> dict[str, int]:
@@ -178,18 +202,37 @@ def _prompt_count(r: Ref[Any, Any]) -> int:
     match r.state:
         case Deduplicated(n_skipped=n):
             return n
-        case Resolved(rows=rows, n_skipped=n):
-            return len(rows) + n
-        case Scored(verdicts=verdicts, n_skipped=n):
-            return len(verdicts) + n
+        case Oversized(oversized_rows=oversized, n_skipped=n):
+            return len(oversized) + n
+        case Resolved(rows=rows, oversized_rows=oversized, n_skipped=n):
+            return len(rows) + len(oversized) + n
+        case Scored(verdicts=verdicts, oversized_rows=oversized, n_skipped=n):
+            return len(verdicts) + len(oversized) + n
         case _:
             return 0
 
 
 def _skipped_count(r: Ref[Any, Any]) -> int:
     match r.state:
-        case Deduplicated(n_skipped=n) | Resolved(n_skipped=n) | Scored(n_skipped=n):
+        case (
+            Deduplicated(n_skipped=n)
+            | Oversized(n_skipped=n)
+            | Resolved(n_skipped=n)
+            | Scored(n_skipped=n)
+        ):
             return n
+        case _:
+            return 0
+
+
+def _oversized_count(r: Ref[Any, Any]) -> int:
+    match r.state:
+        case (
+            Oversized(oversized_rows=oversized)
+            | Resolved(oversized_rows=oversized)
+            | Scored(oversized_rows=oversized)
+        ):
+            return len(oversized)
         case _:
             return 0
 
@@ -200,7 +243,7 @@ def _by_source(refs: list[Ref[Any, Any]]) -> dict[S.SourceName, S.SourceRunCount
         src = r.props.source
         entry = counts.setdefault(src, S.SourceRunCounts())
         entry.n_listed += 1
-        if isinstance(r.state, Deduplicated | Resolved | Scored):
+        if isinstance(r.state, Deduplicated | Oversized | Resolved | Scored):
             entry.n_fetched += 1
     return counts
 
@@ -217,11 +260,17 @@ def run_counts(
         n_listed=len(refs),
         n_new=sum(r.diff == "new" for r in refs),
         n_changed=sum(r.diff == "changed" for r in refs),
-        n_fetched=sum(isinstance(s, Deduplicated | Resolved | Scored) for s in states),
+        n_fetched=sum(
+            isinstance(s, Deduplicated | Oversized | Resolved | Scored) for s in states
+        ),
         n_prompts=sum(_prompt_count(r) for r in refs),
         n_deduplicated=sum(_skipped_count(r) for r in refs),
+        n_oversized=sum(_oversized_count(r) for r in refs),
         n_invalid=sum(isinstance(s, Invalid) for s in states),
-        n_unlinked=sum(s.participant_code is None for s in _scored(refs)),
+        n_unlinked=sum(
+            isinstance(s, Scored | Oversized) and s.participant_code is None
+            for s in states
+        ),
         n_written=n_written,
         n_failed=sum(source_status(r) == "failed" for r in refs),
         n_superseded=n_superseded,

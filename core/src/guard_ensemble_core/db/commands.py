@@ -109,6 +109,49 @@ def put_assessments(table: Table, entities: Sequence[S.AnyAssessment]) -> int:
     return n
 
 
+## Oversized Items
+
+
+def put_oversized(table: Table, entities: Sequence[S.AnyOversized]) -> int:
+    n = 0
+    for item in entities:
+        try:
+            table.put_item(
+                Item=db_lib.unpack_entity(
+                    item, {"pk": item.pk, "sk": item.sk}, item_kind="oversized"
+                ),
+                ConditionExpression=(
+                    "attribute_not_exists(flagged_at) OR flagged_at <= :flagged_at"
+                ),
+                ExpressionAttributeValues={
+                    ":flagged_at": util.iso_utc(item.flagged_at)
+                },
+            )
+            n += 1
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+            logger.warning(
+                "DB_PUT_FAILED",
+                message="Newer Oversized item exists",
+                type="Oversized",
+                source_name=item.source_name,
+                pk=item.pk,
+                sk=item.sk,
+            )
+
+    logger.info(
+        "DB_PUTS_COMPLETED",
+        message="Entities recorded to database",
+        type="Oversized",
+        num_listed=len(entities),
+        num_written=n,
+    )
+
+    return n
+
+
 ## Runs
 
 

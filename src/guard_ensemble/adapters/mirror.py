@@ -10,7 +10,14 @@ from guard_ensemble.backends import mirror as backend
 from guard_ensemble.backends.mirror import MirrorEntry, MirrorMetadata
 from guard_ensemble.lifecycle import records, state
 from guard_ensemble.lifecycle.frame import Row, RowId
-from guard_ensemble.lifecycle.state import Invalid, Ref, Rejected, Resolved, Scored
+from guard_ensemble.lifecycle.state import (
+    Invalid,
+    Oversized,
+    Ref,
+    Rejected,
+    Resolved,
+    Scored,
+)
 
 if TYPE_CHECKING:
     from types_boto3_s3 import S3Client
@@ -138,3 +145,43 @@ def to_assessment(ref: MirrorRef, run_ctx: S.RunCtx) -> S.Assessment | None:
 
 def assessments(refs: list[MirrorRef], run_ctx: S.RunCtx) -> list[S.Assessment]:
     return [a for r in refs if (a := to_assessment(r, run_ctx)) is not None]
+
+
+## Oversized
+
+
+def to_oversized(
+    ref: MirrorRef, max_chars: int, run_ctx: S.RunCtx
+) -> S.OversizedEntry | None:
+    st = ref.state
+
+    if not isinstance(st, Oversized | Scored) or not st.oversized_rows:
+        return None
+
+    base = records.oversized_base(st, st.oversized_rows[0], max_chars, run_ctx)
+    if base is None:
+        return None
+
+    entry = st.content
+    flags = backend.flags(entry)
+    research_id = backend.with_env().RESEARCH_ID
+
+    return S.OversizedEntry.model_validate({
+        **dict(base),
+        "mirror_entry_id": ref.props.entry_id,
+        "mirror_user_id": ref.props.user_id,
+        "mirror_research_id": research_id,
+        "mirror_entry_date": entry.created_on,
+        "mirror_entry_type": entry.entry_type,
+        "mirror_key": ref.props.key,
+        "mirror_pulled_at": ref.props.pulled_at,
+        "mirror_source_etag": ref.props.etag,
+        "mirror_source_last_modified": ref.props.last_modified,
+        "mirror_flags": flags,
+    })
+
+
+def oversized_entries(
+    refs: list[MirrorRef], max_chars: int, run_ctx: S.RunCtx
+) -> list[S.OversizedEntry]:
+    return [o for r in refs if (o := to_oversized(r, max_chars, run_ctx)) is not None]

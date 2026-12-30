@@ -82,7 +82,7 @@ def dedup_prompts(
     table: Table, refs: list[bucket_drop.ChatLogRef], *, rebuild: bool
 ) -> list[bucket_drop.ChatLogRef]:
     seen: set[S.AssessmentKey] = set()
-    candidates: list[tuple[frame.RowId, S.AssessmentKey]] = []
+    candidates: list[tuple[frame.RowId, S.AssessmentKey, S.OversizedKey]] = []
     skip_ids: set[frame.RowId] = set()
 
     # Intra-run dedup: newest upload wins when cumulative exports overlap in one run.
@@ -90,26 +90,43 @@ def dedup_prompts(
         refs, key=lambda r: (r.props.last_modified, r.props.key), reverse=True
     )
     for ref in ordered:
-        for row_id, a_key in bucket_drop.prompt_keys(ref):
+        for row_id, a_key, o_key in bucket_drop.prompt_keys(ref):
             if a_key in seen:
                 skip_ids.add(row_id)
             else:
                 seen.add(a_key)
-                candidates.append((row_id, a_key))
+                candidates.append((row_id, a_key, o_key))
 
     n_intra_skipped = len(skip_ids)
     n_db_skipped = 0
+    n_db_oversized_skipped = 0
 
-    # Cross-run DB dedup: skip prompts already assessed as "complete" unless rebuilding.
+    # Cross-run DB dedup: skip prompts already assessed as "complete" or flagged
+    # as oversized unless rebuilding.
     if not rebuild and candidates:
         existing = db_queries.assessment_digests_by_keys(
-            table, (a_key for _, a_key in candidates)
+            table, (a_key for _, a_key, _ in candidates)
         )
-        db_skips = {
+        db_complete_skips = {
             row_id
-            for row_id, a_key in candidates
+            for row_id, a_key, _ in candidates
             if (prev := existing.get(a_key)) is not None and prev.status == "complete"
         }
+        remaining = [
+            (row_id, o_key)
+            for row_id, _, o_key in candidates
+            if row_id not in db_complete_skips
+        ]
+        db_oversized_skips: set[frame.RowId] = set()
+        if remaining:
+            existing_oversized = db_queries.oversized_digests_by_keys(
+                table, (o_key for _, o_key in remaining)
+            )
+            db_oversized_skips = {
+                row_id for row_id, o_key in remaining if o_key in existing_oversized
+            }
+        n_db_oversized_skipped = len(db_oversized_skips)
+        db_skips = db_complete_skips | db_oversized_skips
         n_db_skipped = len(db_skips)
         skip_ids.update(db_skips)
 
@@ -121,12 +138,38 @@ def dedup_prompts(
         num_candidates=len(candidates) + n_intra_skipped,
         num_intra_skipped=n_intra_skipped,
         num_db_skipped=n_db_skipped,
+        num_db_oversized_skipped=n_db_oversized_skipped,
         num_kept=len(candidates) - n_db_skipped,
         num_objects_deduplicated=sum(
             isinstance(r.state, state.Deduplicated) for r in out
         ),
     )
 
+    return out
+
+
+## Oversized
+
+
+def filter_oversized[P: Props, C](
+    refs: list[Ref[P, C]], *, max_chars: int = env.MAX_TEXT_CHARS
+) -> list[Ref[P, C]]:
+    out = state.omit_oversized(refs, max_chars)
+    n_oversized = sum(
+        len(r.state.oversized_rows)
+        for r in out
+        if isinstance(r.state, state.Oversized | state.Resolved)
+    )
+    if n_oversized:
+        logger.info(
+            "OVERSIZED_ROWS_OMITTED",
+            message="Omitted oversized rows before model dispatch",
+            max_chars=max_chars,
+            num_oversized=n_oversized,
+            num_objects_oversized=sum(
+                isinstance(r.state, state.Oversized) for r in out
+            ),
+        )
     return out
 
 
@@ -153,6 +196,8 @@ def persist(
     mirror_refs: list[mirror.MirrorRef],
     bucket_drop_refs: list[bucket_drop.ChatLogRef],
     rebuild: bool,
+    *,
+    max_chars: int = env.MAX_TEXT_CHARS,
 ) -> S.Run:
     now = datetime.now(UTC)
     all_refs: list[Ref[Any, Any]] = [*mirror_refs, *bucket_drop_refs]
@@ -161,12 +206,18 @@ def persist(
         *mirror.assessments(mirror_refs, ctx),
         *bucket_drop.assessments(bucket_drop_refs, ctx),
     ]
+    oversized: list[S.AnyOversized] = [
+        *mirror.oversized_entries(mirror_refs, max_chars, ctx),
+        *bucket_drop.oversized_prompts(bucket_drop_refs, max_chars, ctx),
+    ]
     sources = [
         *records.sources(mirror_refs, ctx, now, tag=mirror.source_tags),
         *records.sources(bucket_drop_refs, ctx, now),
     ]
 
     n_written = db_commands.put_assessments(table, assessments)
+    if oversized:
+        db_commands.put_oversized(table, oversized)
     db_commands.put_sources(table, sources, overwrite=rebuild)
 
     counts = records.run_counts(all_refs, assessments, n_written=n_written)
@@ -211,10 +262,12 @@ def run(*, rebuild: bool = False, targets: RunTargets = ("mirror",)) -> S.Run:
 
     if mirror_pending:
         mirror_refs = mirror.resolve_refs(mirror_refs)
+        mirror_refs = filter_oversized(mirror_refs)
 
     if bucket_drop_pending:
         bucket_drop_refs = bucket_drop.resolve_refs(bucket_drop_refs)
         bucket_drop_refs = dedup_prompts(table, bucket_drop_refs, rebuild=rebuild)
+        bucket_drop_refs = filter_oversized(bucket_drop_refs)
 
     rows = state.keep_rows([*mirror_refs, *bucket_drop_refs])
 
